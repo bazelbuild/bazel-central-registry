@@ -33,7 +33,6 @@ import argparse
 import ast
 import json
 import os
-import posixpath
 import re
 import requests
 import shutil
@@ -47,7 +46,7 @@ import zstandard
 from difflib import unified_diff
 from enum import Enum
 from pathlib import Path
-from urllib.parse import unquote, urlparse, urlsplit
+from urllib.parse import urlparse, urlsplit
 
 import attestations as attestations_lib
 import slsa
@@ -208,32 +207,15 @@ def check_https_repo_url(source_repository, source_url):
     parts = urlsplit(source_url)
     if parts.scheme != repo.scheme or parts.netloc != repo.netloc:
         return False
-    expected_path = repo.path or "/"
-    if not expected_path.endswith("/"):
-        expected_path += "/"
-    if "\\" in parts.path or not parts.path.startswith(expected_path):
+    expected_path = (repo.path or "/").rstrip("/") + "/"
+    if not parts.path.startswith(expected_path):
         return False
     suffix = parts.path[len(expected_path) :]
-    # Reject raw or percent-encoded dot-segments, path separators, backslashes, or null bytes in
-    # the suffix so servers/proxies cannot normalize the path outside the allowed repository prefix.
-    current = suffix
-    for _ in range(5):
-        low = current.lower()
-        if "\\" in current or "%5c" in low or "%2f" in low or "%2e" in low or "%00" in low:
-            return False
-        if any(seg.split(";", 1)[0] in (".", "..") for seg in current.split("/")):
-            return False
-        decoded = unquote(current)
-        if decoded == current:
-            break
-        current = decoded
-    else:
+    # Reject percent-encoding, backslashes, semicolon parameters, and dot-segments in the URL
+    # suffix so servers or proxies cannot traverse outside the repository path prefix.
+    if any(c in suffix for c in ("%", "\\", ";")):
         return False
-    norm_expected = posixpath.normpath(unquote(expected_path))
-    if not norm_expected.endswith("/"):
-        norm_expected += "/"
-    norm_actual = posixpath.normpath(unquote(parts.path))
-    return norm_actual.startswith(norm_expected)
+    return all(seg not in (".", "..") for seg in suffix.split("/"))
 
 
 def check_github_url(repo_path, source_url):
