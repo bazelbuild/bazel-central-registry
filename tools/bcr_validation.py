@@ -33,6 +33,7 @@ import argparse
 import ast
 import json
 import os
+import posixpath
 import re
 import requests
 import shutil
@@ -46,7 +47,7 @@ import zstandard
 from difflib import unified_diff
 from enum import Enum
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import attestations as attestations_lib
 import slsa
@@ -202,6 +203,39 @@ def is_ref_in_original_repo(repo_path, reference) -> bool:
     return not data.get("isSpoofed")
 
 
+def check_https_repo_url(source_repository, source_url):
+    repo = urlparse(source_repository)
+    parts = urlparse(source_url)
+    if parts.scheme != repo.scheme or parts.netloc != repo.netloc:
+        return False
+    expected_path = repo.path or "/"
+    if not expected_path.endswith("/"):
+        expected_path += "/"
+    if "\\" in parts.path or not parts.path.startswith(expected_path):
+        return False
+    suffix = parts.path[len(expected_path) :]
+    # Reject raw or percent-encoded dot-segments, path separators, backslashes, or null bytes in
+    # the suffix so servers/proxies cannot normalize the path outside the allowed repository prefix.
+    current = suffix
+    for _ in range(5):
+        low = current.lower()
+        if "\\" in current or "%5c" in low or "%2f" in low or "%2e" in low or "%00" in low:
+            return False
+        if any(seg in (".", "..") for seg in current.split("/")):
+            return False
+        decoded = unquote(current)
+        if decoded == current:
+            break
+        current = decoded
+    else:
+        return False
+    norm_expected = posixpath.normpath(unquote(expected_path))
+    if not norm_expected.endswith("/"):
+        norm_expected += "/"
+    norm_actual = posixpath.normpath(unquote(parts.path))
+    return norm_actual.startswith(norm_expected)
+
+
 def check_github_url(repo_path, source_url):
     if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repo_path) or repo_path.lower().endswith(".git"):
         return False
@@ -341,15 +375,7 @@ class BcrValidator:
                     and hostname != "githubusercontent.com"
                     and not hostname.endswith((".github.com", ".githubusercontent.com"))
                 ):
-                    parts = urlparse(source_url)
-                    expected_path = repo.path
-                    if not expected_path.endswith("/"):
-                        expected_path += "/"
-                    matched = (
-                        parts.scheme == repo.scheme
-                        and parts.netloc == repo.netloc
-                        and os.path.abspath(parts.path).startswith(expected_path)
-                    )
+                    matched = check_https_repo_url(source_repository, source_url)
         if not matched:
             self.report(
                 BcrValidationResult.FAILED,
