@@ -47,7 +47,7 @@ import zstandard
 from difflib import unified_diff
 from enum import Enum
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urlsplit
 
 import attestations as attestations_lib
 import slsa
@@ -204,8 +204,8 @@ def is_ref_in_original_repo(repo_path, reference) -> bool:
 
 
 def check_https_repo_url(source_repository, source_url):
-    repo = urlparse(source_repository)
-    parts = urlparse(source_url)
+    repo = urlsplit(source_repository)
+    parts = urlsplit(source_url)
     if parts.scheme != repo.scheme or parts.netloc != repo.netloc:
         return False
     expected_path = repo.path or "/"
@@ -221,7 +221,7 @@ def check_https_repo_url(source_repository, source_url):
         low = current.lower()
         if "\\" in current or "%5c" in low or "%2f" in low or "%2e" in low or "%00" in low:
             return False
-        if any(seg in (".", "..") for seg in current.split("/")):
+        if any(seg.split(";", 1)[0] in (".", "..") for seg in current.split("/")):
             return False
         decoded = unquote(current)
         if decoded == current:

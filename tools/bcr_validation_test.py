@@ -386,6 +386,10 @@ class TestBcrValidation(unittest.TestCase):
             "https://gitlab.com/org/repo/..\\..\\other\\evil.tar.gz",
             "https://gitlab.com/org/repo/..%5c..%5cother/evil.tar.gz",
             "https://gitlab.com/org/repo/../../other/evil.tar.gz",
+            "https://gitlab.com/org/repo/sub/;../../../attacker/evil.tar.gz",
+            "https://gitlab.com/org/repo/sub;%2e%2e/%2e%2e/attacker/evil.tar.gz",
+            "https://gitlab.com/org/repo/..;foo/other/evil.tar.gz",
+            "https://gitlab.com/org/repo/..%3bfoo/other/evil.tar.gz",
             "https://gitlab.com/org/repo-evil/v1.0.tar.gz",
         ]
         for url in traversal_urls:
