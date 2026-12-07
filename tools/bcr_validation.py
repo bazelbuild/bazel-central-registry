@@ -46,7 +46,7 @@ import zstandard
 from difflib import unified_diff
 from enum import Enum
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import attestations as attestations_lib
 import slsa
@@ -202,6 +202,22 @@ def is_ref_in_original_repo(repo_path, reference) -> bool:
     return not data.get("isSpoofed")
 
 
+def check_https_repo_url(source_repository, source_url):
+    repo = urlsplit(source_repository)
+    parts = urlsplit(source_url)
+    if parts.scheme != repo.scheme or parts.netloc != repo.netloc:
+        return False
+    expected_path = (repo.path or "/").rstrip("/") + "/"
+    if not parts.path.startswith(expected_path):
+        return False
+    suffix = parts.path[len(expected_path) :]
+    # Reject percent-encoding, backslashes, semicolon parameters, and dot-segments in the URL
+    # suffix so servers or proxies cannot traverse outside the repository path prefix.
+    if any(c in suffix for c in ("%", "\\", ";")):
+        return False
+    return all(seg not in (".", "..") for seg in suffix.split("/"))
+
+
 def check_github_url(repo_path, source_url):
     if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repo_path) or repo_path.lower().endswith(".git"):
         return False
@@ -341,15 +357,7 @@ class BcrValidator:
                     and hostname != "githubusercontent.com"
                     and not hostname.endswith((".github.com", ".githubusercontent.com"))
                 ):
-                    parts = urlparse(source_url)
-                    expected_path = repo.path
-                    if not expected_path.endswith("/"):
-                        expected_path += "/"
-                    matched = (
-                        parts.scheme == repo.scheme
-                        and parts.netloc == repo.netloc
-                        and os.path.abspath(parts.path).startswith(expected_path)
-                    )
+                    matched = check_https_repo_url(source_repository, source_url)
         if not matched:
             self.report(
                 BcrValidationResult.FAILED,
