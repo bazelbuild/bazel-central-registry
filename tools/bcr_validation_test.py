@@ -361,6 +361,44 @@ class TestBcrValidation(unittest.TestCase):
                 orphan_validator.verify_no_binary_files()
             self.assertIn("no merge base", str(ctx.exception))
 
+    def test_verify_source_archive_url_rejects_https_path_traversal(self):
+        repo = "https://gitlab.com/org/repo"
+        self.assertEqual(
+            BcrValidationResult.GOOD,
+            self._verify_source_repo([repo], "https://gitlab.com/org/repo/releases/v1.0.tar.gz"),
+        )
+        # GitLab generic package API URLs embed %2F inside the trusted repository prefix itself.
+        gitlab_api_repo = "https://gitlab.com/api/v4/projects/graphviz%2Fgraphviz/packages/generic/graphviz-releases/"
+        self.assertEqual(
+            BcrValidationResult.GOOD,
+            self._verify_source_repo(
+                [gitlab_api_repo],
+                f"{gitlab_api_repo}14.0.0/graphviz-14.0.0.tar.gz",
+            ),
+        )
+
+        traversal_urls = [
+            "https://gitlab.com/org/repo/%2e%2e/%2e%2e/attacker/evil.tar.gz",
+            "https://gitlab.com/org/repo/%2E%2E/other/evil.tar.gz",
+            "https://gitlab.com/org/repo/.%2e/other/evil.tar.gz",
+            "https://gitlab.com/org/repo/%252e%252e/other/evil.tar.gz",
+            "https://gitlab.com/org/repo/sub/..%2f..%2fother/evil.tar.gz",
+            "https://gitlab.com/org/repo/..\\..\\other\\evil.tar.gz",
+            "https://gitlab.com/org/repo/..%5c..%5cother/evil.tar.gz",
+            "https://gitlab.com/org/repo/../../other/evil.tar.gz",
+            "https://gitlab.com/org/repo/sub/;../../../attacker/evil.tar.gz",
+            "https://gitlab.com/org/repo/sub;%2e%2e/%2e%2e/attacker/evil.tar.gz",
+            "https://gitlab.com/org/repo/..;foo/other/evil.tar.gz",
+            "https://gitlab.com/org/repo/..%3bfoo/other/evil.tar.gz",
+            "https://gitlab.com/org/repo-evil/v1.0.tar.gz",
+        ]
+        for url in traversal_urls:
+            self.assertEqual(
+                BcrValidationResult.FAILED,
+                self._verify_source_repo([repo], url),
+                f"Expected traversal URL to be rejected: {url}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
