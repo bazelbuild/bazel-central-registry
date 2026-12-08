@@ -1,0 +1,928 @@
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license_kind.bzl", "license_kind")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc_autoconf//autoconf:autoconf.bzl", "autoconf")
+load("@rules_cc_autoconf//autoconf:autoconf_hdr.bzl", "autoconf_hdr")
+load("@rules_cc_autoconf//autoconf:autoconf_linkopts.bzl", "autoconf_linkopts")
+load("@rules_cc_autoconf//autoconf:autoconf_package_info.bzl", "autoconf_package_info")
+load("@rules_cc_autoconf//autoconf:autoconf_srcs.bzl", "autoconf_srcs")
+load("@rules_cc_autoconf//autoconf:checks.bzl", "checks", "macros", "utils")
+
+# test-bcf_set_variant_type.c includes it whole, and test/hfile.c copies it.
+exports_files(
+    ["vcf.c"],
+    visibility = ["//test:__pkg__"],
+)
+
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:MIT",
+    text = "LICENSE",
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = purl.bazel(
+        module_name(),
+        module_version(),
+    ),
+    visibility = ["//visibility:public"],
+)
+
+# LICENSE's second text, for cram/.
+license(
+    name = "bsd_license",
+    # ScanCode reads this text as bsd-new, BSD-3-Clause, and upstream calls it "Modified 3-Clause
+    # BSD". SPDX's template matches it but for one word: clause 3 reads "Neither the names Genome
+    # Research Ltd", with no "of".
+    kind = "@package_metadata//licenses/spdx:BSD-3-Clause",
+    text = "LICENSE",
+)
+
+package_metadata(
+    name = "bsd_package_metadata",
+    attributes = [":bsd_license"],
+    purl = purl.bazel(
+        module_name(),
+        module_version(),
+    ),
+    visibility = ["//cram:__pkg__"],
+)
+
+# header.c and header.h sit outside cram/, where LICENSE grants the MIT text, but their own headers
+# carry cram/'s BSD text.
+filegroup(
+    name = "bsd_srcs",
+    srcs = ["header.c"],
+    applicable_licenses = [":bsd_package_metadata"],
+)
+
+filegroup(
+    name = "bsd_hdrs",
+    srcs = ["header.h"],
+    applicable_licenses = [":bsd_package_metadata"],
+)
+
+license_kind(
+    name = "public_domain",
+    full_name = "Public Domain",
+    identifier = "LicenseRef-scancode-public-domain",
+    visibility = [
+        "//htscodecs/htscodecs:__pkg__",
+        "//htslib:__pkg__",
+        "//os:__pkg__",
+    ],
+)
+
+license(
+    name = "klib_license",
+    kind = "@package_metadata//licenses/spdx:MIT",
+    text = "LICENSE.klib",
+)
+
+package_metadata(
+    name = "klib_metadata",
+    attributes = [":klib_license"],
+    purl = "pkg:github/attractivechaos/klib",
+    visibility = ["//htslib:__pkg__"],
+)
+
+filegroup(
+    name = "klib_srcs",
+    srcs = [
+        "kfunc.c",
+        "kstring.c",
+    ],
+    applicable_licenses = [
+        ":klib_metadata",
+        ":package_metadata",
+    ],
+    # test_kstring.c includes kstring.c whole.
+    visibility = ["//test:__pkg__"],
+)
+
+license_kind(
+    name = "openwall_md5_permissive",
+    full_name = "Openwall MD5 Permissive",
+    identifier = "LicenseRef-scancode-openwall-md5-permissive",
+)
+
+license(
+    name = "openwall_md5_license",
+    # Not bcrypt-Solar-Designer: the notice adds a sentence that template lacks, "(This is a heavily
+    # cut-down "BSD license".)".
+    kind = ":openwall_md5_permissive",
+    text = "LICENSE.openwall-md5",
+)
+
+package_metadata(
+    name = "openwall_md5_metadata",
+    attributes = [":openwall_md5_license"],
+    purl = "pkg:generic/openwall-md5",
+)
+
+filegroup(
+    name = "openwall_md5_srcs",
+    srcs = ["md5.c"],
+    applicable_licenses = [
+        ":openwall_md5_metadata",
+        ":package_metadata",
+    ],
+)
+
+license(
+    name = "tz_license",
+    kind = ":public_domain",
+    text = "LICENSE.tz",
+)
+
+package_metadata(
+    name = "tz_metadata",
+    attributes = [":tz_license"],
+    # hts_time_funcs.h names NetBSD's localtime.c as one of the BSD sources it derives from.
+    purl = "pkg:github/NetBSD/src",
+)
+
+filegroup(
+    name = "tz_hdrs",
+    srcs = ["hts_time_funcs.h"],
+    applicable_licenses = [
+        ":package_metadata",
+        ":tz_metadata",
+    ],
+)
+
+# Each defaults to on, as a stock ./configure concludes with the library installed, and every one
+# is in the registry. A false flag drops the library and the features that need it.
+bool_flag(
+    name = "bz2",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "bz2_on",
+    flag_values = {":bz2": "true"},
+    visibility = ["//htscodecs/htscodecs:__pkg__"],
+)
+
+bool_flag(
+    name = "libcurl",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "libcurl_on",
+    flag_values = {":libcurl": "true"},
+    visibility = ["//visibility:private"],
+)
+
+# S3 signs requests with the crypto library curl itself links, so a binary carries one TLS library.
+config_setting(
+    name = "libcurl_boringssl",
+    flag_values = {
+        ":libcurl": "true",
+        "@curl//:ssl_lib": "boringssl",
+    },
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
+    name = "libcurl_openssl",
+    flag_values = {
+        ":libcurl": "true",
+        "@curl//:ssl_lib": "openssl",
+    },
+    visibility = ["//visibility:private"],
+)
+
+bool_flag(
+    name = "libdeflate",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "libdeflate_on",
+    flag_values = {":libdeflate": "true"},
+    visibility = ["//visibility:private"],
+)
+
+bool_flag(
+    name = "lzma",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "lzma_on",
+    flag_values = {":lzma": "true"},
+    visibility = ["//visibility:private"],
+)
+
+# configure's LIBS, linked by the probes and by the library alike, so no probe finds a library the
+# build doesn't link. A plain -l<name> in a probe would reach the host's copy instead.
+_LIBS = ["@zlib"] + select({
+    ":bz2_on": ["@bzip2//:bz2"],
+    "//conditions:default": [],
+}) + select({
+    ":lzma_on": ["@xz//:lzma"],
+    "//conditions:default": [],
+}) + select({
+    ":libdeflate_on": ["@libdeflate//:deflate"],
+    "//conditions:default": [],
+}) + select({
+    ":libcurl_on": ["@curl"],
+    "//conditions:default": [],
+}) + select({
+    ":libcurl_boringssl": ["@boringssl//:crypto"],
+    ":libcurl_openssl": ["@openssl//:crypto"],
+    "//conditions:default": [],
+}) + select({
+    # Windows has no <regex.h>; configure's regcomp probe finds TRE's POSIX API here instead.
+    "@platforms//os:windows": ["@tre//:posix"],
+    "//conditions:default": [],
+})
+
+autoconf_package_info(
+    name = "package_info",
+    package_name = "HTSlib",
+    aliases = {"HTS_VERSION_TEXT": "PACKAGE_VERSION"},
+    module_bazel = "MODULE.bazel",
+    package_bugreport = "samtools-help@lists.sourceforge.net",
+    package_tarname = "htslib",
+    package_url = "http://www.htslib.org/",
+    strip_bcr_version = True,
+)
+
+# AC_SYS_LARGEFILE's test program, compiled bare and then under each option configure tries.
+_LARGEFILE_TEST = """\
+#include <sys/types.h>
+#ifndef FTYPE
+# define FTYPE off_t
+#endif
+#define LARGE_FTYPE (((FTYPE) 1 << 31 << 31) - 1 + ((FTYPE) 1 << 31 << 31))
+int FTYPE_is_large[(LARGE_FTYPE % 2147483629 == 721
+                    && LARGE_FTYPE % 2147483647 == 1)
+                   ? 1 : -1];
+int main(void) { return 0; }
+"""
+
+# HAZARD: the tries configure makes without _FILE_OFFSET_BITS undefine it first. Every probe
+# compiles with its dependencies' public defines, and @bzip2//:bz2 publishes _FILE_OFFSET_BITS=64,
+# so a bare try would pass wherever bzip2 is linked, and config.h would omit the define configure
+# writes on MinGW.
+_LARGEFILE_TEST_BARE = "#undef _FILE_OFFSET_BITS\n" + _LARGEFILE_TEST
+
+# configure.ac's one gate around the three x86 SIMD flag probes and the four probes beside them
+# (clz, prefetch, cpu_supports and the ssse3 target attribute). It sets hts_have_cpuid in each
+# branch of AC_CHECK_DECLS, so only the last declaration counts.
+_X86_SIMD_GATE = [
+    "HAVE_DECL___CPUID_COUNT",
+    "HAVE_X86INTRIN_H",
+]
+
+# In configure.ac's order. Not translated: ref-cache's probes (the program isn't built), plugins,
+# the external htscodecs, versioned symbols, warning flags, the symbol-visibility probe, whose flag
+# the library's copts set, and the zlib check and UBSAN, whose defines no source reads.
+autoconf(
+    name = "configure",
+    cc_deps = _LIBS,
+    checks = [
+        checks.AC_CHECK_DECL("_XOPEN_SOURCE"),
+        checks.AC_DEFINE(
+            "_XOPEN_SOURCE",
+            700,
+            requires = ["!ac_cv_have_decl__xopen_source"],
+        ),
+    ] + macros.AC_CHECK_DECLS(
+        [
+            "__get_cpuid_max",
+            "__cpuid_count",
+        ],
+        includes = ["#include <cpuid.h>"],
+    ) + macros.AC_CHECK_HEADERS(["x86intrin.h"]) + [
+        checks.AC_TRY_LINK(
+            name = "hts_cv_check_cflags_needed_sse4_1",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#ifdef __x86_64__",
+                    "#include \"x86intrin.h\"",
+                    "#endif",
+                ],
+                [
+                    "#ifdef __x86_64__",
+                    "__m128i a = _mm_set_epi32(1, 2, 3, 4), b = _mm_set_epi32(4, 3, 2, 1);",
+                    "__m128i c = _mm_shuffle_epi8(_mm_max_epu32(a, b), b);",
+                    "return _mm_popcnt_u32(*((char *) &c));",
+                    "#endif",
+                ],
+            ),
+            copts = [
+                "-msse4.1",
+                "-mssse3",
+                "-mpopcnt",
+            ],
+            requires = _X86_SIMD_GATE,
+        ),
+        checks.AC_TRY_LINK(
+            name = "hts_cv_check_cflags_needed_avx2",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#ifdef __x86_64__",
+                    "#include \"x86intrin.h\"",
+                    "#endif",
+                ],
+                [
+                    "#ifdef __x86_64__",
+                    "__m256i a = _mm256_set_epi32(1, 2, 3, 4, 5, 6, 7, 8);",
+                    "__m256i b = _mm256_add_epi32(a, a);",
+                    "long long c = _mm256_extract_epi64(b, 0);",
+                    "return _mm_popcnt_u32((int) c);",
+                    "#endif",
+                ],
+            ),
+            copts = [
+                "-mavx2",
+                "-mpopcnt",
+            ],
+            requires = _X86_SIMD_GATE,
+        ),
+        checks.AC_TRY_LINK(
+            name = "hts_cv_check_cflags_needed_avx512f",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#ifdef __x86_64__",
+                    "#include \"x86intrin.h\"",
+                    "#endif",
+                ],
+                [
+                    "#ifdef __x86_64__",
+                    "__m512i a = _mm512_set1_epi32(1);",
+                    "__m512i b = _mm512_add_epi32(a, a);",
+                    "__m256i c = _mm512_castsi512_si256(b);",
+                    "__m256i d = _mm512_extracti64x4_epi64(a, 1);",
+                    "return _mm_popcnt_u32(*((char *) &c)) + (*(char *) &d);",
+                    "#endif",
+                ],
+            ),
+            copts = [
+                "-mavx512f",
+                "-mpopcnt",
+            ],
+            requires = _X86_SIMD_GATE,
+        ),
+        checks.AC_DEFINE(
+            "HAVE_SSSE3",
+            requires = ["hts_cv_check_cflags_needed_sse4_1"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_SSE4_1",
+            requires = ["hts_cv_check_cflags_needed_sse4_1"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_AVX2",
+            requires = ["hts_cv_check_cflags_needed_avx2"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_AVX512",
+            requires = ["hts_cv_check_cflags_needed_avx512f"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_POPCNT",
+            requires = ["hts_cv_check_cflags_needed_sse4_1 || hts_cv_check_cflags_needed_avx2 || hts_cv_check_cflags_needed_avx512f"],
+        ),
+        checks.AC_TRY_LINK(
+            name = "hts_cv_builtin_clz",
+            code = utils.AC_LANG_PROGRAM(
+                [],
+                [
+                    "int z = 10;",
+                    "if (__builtin_clz(z)) {",
+                    "  return 0;",
+                    "}",
+                ],
+            ),
+            requires = _X86_SIMD_GATE,
+        ),
+        checks.AC_DEFINE(
+            "HAVE___BUILTIN_CLZ",
+            requires = ["hts_cv_builtin_clz"],
+        ),
+        checks.AC_TRY_LINK(
+            name = "hts_cv_builtin_prefetch",
+            code = utils.AC_LANG_PROGRAM(
+                [],
+                [
+                    "int z = 10;",
+                    "__builtin_prefetch(&z);",
+                    "return 0;",
+                ],
+            ),
+            requires = _X86_SIMD_GATE,
+        ),
+        checks.AC_DEFINE(
+            "HAVE___BUILTIN_PREFETCH",
+            requires = ["hts_cv_builtin_prefetch"],
+        ),
+        checks.AC_TRY_LINK(
+            name = "hts_cv_builtin_cpu_supports_ssse3",
+            code = utils.AC_LANG_PROGRAM(
+                [],
+                [
+                    "if (__builtin_cpu_supports(\"ssse3\")) {",
+                    "  return 0;",
+                    "}",
+                ],
+            ),
+            requires = _X86_SIMD_GATE,
+        ),
+        checks.AC_DEFINE(
+            "HAVE_BUILTIN_CPU_SUPPORT_SSSE3",
+            requires = ["hts_cv_builtin_cpu_supports_ssse3"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "hts_cv_attribute_target_ssse3",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#ifdef __x86_64__",
+                    "#include \"x86intrin.h\"",
+                    "",
+                    "__attribute__((target(\"ssse3\")))",
+                    "void shuffle(char *aptr, char *bptr) {",
+                    "  __m128i a = _mm_lddqu_si128((__m128i *)aptr);",
+                    "  __m128i b = _mm_shuffle_epi8(a, a);",
+                    "  _mm_storeu_si128((__m128i *)bptr, b);",
+                    "}",
+                    "#else",
+                    "void shuffle(char *aptr, char *bptr) { }",
+                    "#endif",
+                ],
+                "shuffle(0, 0);",
+            ),
+            requires = _X86_SIMD_GATE,
+        ),
+        checks.AC_DEFINE(
+            "HAVE_ATTRIBUTE_TARGET_SSSE3",
+            requires = ["hts_cv_attribute_target_ssse3"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_sys_largefile_none_needed",
+            code = _LARGEFILE_TEST_BARE,
+        ),
+        # Where off_t is already wide, configure still adds the define if ino_t isn't.
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_sys_largefile_ino_t",
+            code = _LARGEFILE_TEST_BARE,
+            copts = ["-DFTYPE=ino_t"],
+            requires = ["ac_cv_sys_largefile_none_needed"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_sys_largefile_ino_t_file_offset_bits",
+            code = _LARGEFILE_TEST,
+            copts = [
+                "-DFTYPE=ino_t",
+                "-D_FILE_OFFSET_BITS=64",
+            ],
+            requires = [
+                "ac_cv_sys_largefile_none_needed",
+                "!ac_cv_sys_largefile_ino_t",
+            ],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_sys_largefile_file_offset_bits",
+            code = _LARGEFILE_TEST,
+            copts = ["-D_FILE_OFFSET_BITS=64"],
+            requires = ["!ac_cv_sys_largefile_none_needed"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_sys_largefile_large_files",
+            code = _LARGEFILE_TEST_BARE,
+            copts = ["-D_LARGE_FILES=1"],
+            requires = [
+                "!ac_cv_sys_largefile_none_needed",
+                "!ac_cv_sys_largefile_file_offset_bits",
+            ],
+        ),
+        checks.AC_DEFINE(
+            "_FILE_OFFSET_BITS",
+            64,
+            requires = ["ac_cv_sys_largefile_file_offset_bits || ac_cv_sys_largefile_ino_t_file_offset_bits"],
+        ),
+        checks.AC_DEFINE(
+            "_LARGE_FILES",
+            1,
+            requires = ["ac_cv_sys_largefile_large_files"],
+        ),
+        # AC_FUNC_MMAP runs a program, which these probes can't; mmap is taken to work wherever it
+        # links and <sys/mman.h> compiles.
+        checks.AC_CHECK_HEADER("sys/mman.h"),
+        checks.AC_CHECK_FUNC("mmap"),
+        checks.AC_DEFINE(
+            "HAVE_MMAP",
+            requires = [
+                "ac_cv_header_sys_mman_h",
+                "ac_cv_func_mmap",
+            ],
+        ),
+    ] + macros.AC_CHECK_FUNCS([
+        "gmtime_r",
+        "fsync",
+        "drand48",
+        "srand48_deterministic",
+        "getauxval",
+        "elf_aux_info",
+        "posix_memalign",
+    ]) + [
+        checks.AC_CHECK_DECL(
+            "fdatasync",
+            compile_defines = ["_XOPEN_SOURCE"],
+        ),
+        checks.AC_CHECK_FUNC(
+            "fdatasync",
+            define = "HAVE_FDATASYNC",
+            requires = ["ac_cv_have_decl_fdatasync"],
+        ),
+        checks.AC_TRY_LINK(
+            name = "hts_cv_attribute_constructor",
+            code = utils.AC_LANG_PROGRAM(
+                ["static __attribute__((constructor)) void noop(void) {}"],
+                "",
+            ),
+        ),
+        checks.AC_DEFINE(
+            "HAVE_ATTRIBUTE_CONSTRUCTOR",
+            requires = ["hts_cv_attribute_constructor"],
+        ),
+        checks.AC_TRY_LINK(
+            name = "hts_cv_clock_gettime_cputime",
+            code = utils.AC_LANG_PROGRAM(
+                ["#include <time.h>"],
+                [
+                    "struct timespec ts;",
+                    "clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);",
+                ],
+            ),
+            compile_defines = ["_XOPEN_SOURCE"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_CLOCK_GETTIME_CPUTIME",
+            requires = ["hts_cv_clock_gettime_cputime"],
+        ),
+        checks.AC_SEARCH_LIBS(
+            "log",
+            ["m"],
+            subst = "LOG_LIBS",
+        ),
+        checks.AC_SEARCH_LIBS(
+            "recv",
+            [
+                "socket",
+                "ws2_32",
+            ],
+            subst = "RECV_LIBS",
+        ),
+    ] + select({
+        ":bz2_on": [
+            checks.AC_CHECK_HEADER("bzlib.h"),
+            checks.AC_TRY_LINK(
+                name = "ac_cv_lib_bz2_BZ2_bzBuffToBuffCompress",
+                code = utils.AC_LANG_FUNC_LINK_TRY("BZ2_bzBuffToBuffCompress"),
+                define = "HAVE_LIBBZ2",
+                error = "libbzip2 development files not found. Either set --@htslib//:bz2=false (which will make some CRAM files produced elsewhere unreadable) or resolve this error to build HTSlib.",
+                requires = ["ac_cv_header_bzlib_h"],
+            ),
+        ],
+        "//conditions:default": [],
+    }) + select({
+        # A missing <lzma.h> is no error: htslib falls back to os/lzma_stub.h.
+        ":lzma_on": macros.AC_CHECK_HEADERS(["lzma.h"]) + [
+            checks.AC_TRY_LINK(
+                name = "ac_cv_lib_lzma_lzma_easy_buffer_encode",
+                code = utils.AC_LANG_FUNC_LINK_TRY("lzma_easy_buffer_encode"),
+                define = "HAVE_LIBLZMA",
+                error = "liblzma development files not found. Either set --@htslib//:lzma=false (which will make some CRAM files produced elsewhere unreadable) or resolve this error to build HTSlib.",
+            ),
+        ],
+        "//conditions:default": [],
+    }) + select({
+        ":libdeflate_on": [
+            checks.AC_CHECK_HEADER("libdeflate.h"),
+            checks.AC_TRY_LINK(
+                name = "ac_cv_lib_deflate_libdeflate_deflate_compress",
+                code = utils.AC_LANG_FUNC_LINK_TRY("libdeflate_deflate_compress"),
+            ),
+            checks.AC_DEFINE(
+                "HAVE_LIBDEFLATE",
+                requires = [
+                    "ac_cv_header_libdeflate_h",
+                    "ac_cv_lib_deflate_libdeflate_deflate_compress",
+                ],
+            ),
+        ],
+        "//conditions:default": [],
+    }) + select({
+        # No probe for curl or HMAC(): the flag brings curl and, through curl's ssl_lib, the crypto
+        # library into the build graph, so a link probe could only re-prove that. HAZARD: such a
+        # probe fails under GNU ld even where the build links. rules_cc_autoconf 0.38.0 puts the
+        # toolchain's as-needed -lstdc++ before the probe's object, ld drops it, and BoringSSL's C++
+        # objects are left with undefined symbols.
+        ":libcurl_on": [
+            checks.AC_DEFINE("HAVE_LIBCURL"),
+            checks.AC_DEFINE(
+                "ENABLE_GCS",
+                requires = ["HAVE_LIBCURL"],
+            ),
+            # CommonCrypto is the system's, so its check stays a probe.
+            checks.AC_CHECK_FUNC(
+                "CCHmac",
+                define = "HAVE_COMMONCRYPTO",
+                requires = ["HAVE_LIBCURL"],
+            ),
+        ],
+        "//conditions:default": [],
+    }) + select({
+        # configure looks for HMAC() only where CommonCrypto is missing. BoringSSL and OpenSSL
+        # have it; mbedtls doesn't, so under it S3 needs CommonCrypto, as configure's does.
+        ":libcurl_boringssl": [
+            checks.AC_DEFINE(
+                "HAVE_HMAC",
+                requires = ["!HAVE_COMMONCRYPTO"],
+            ),
+            checks.AC_DEFINE(
+                "ENABLE_S3",
+                requires = [
+                    "HAVE_LIBCURL",
+                    "HAVE_COMMONCRYPTO || HAVE_HMAC",
+                ],
+            ),
+        ],
+        ":libcurl_openssl": [
+            checks.AC_DEFINE(
+                "HAVE_HMAC",
+                requires = ["!HAVE_COMMONCRYPTO"],
+            ),
+            checks.AC_DEFINE(
+                "ENABLE_S3",
+                requires = [
+                    "HAVE_LIBCURL",
+                    "HAVE_COMMONCRYPTO || HAVE_HMAC",
+                ],
+            ),
+        ],
+        ":libcurl_on": [
+            checks.AC_DEFINE(
+                "ENABLE_S3",
+                requires = [
+                    "HAVE_LIBCURL",
+                    "HAVE_COMMONCRYPTO",
+                ],
+            ),
+        ],
+        "//conditions:default": [],
+    }) + [
+        checks.AC_SEARCH_LIBS(
+            "regcomp",
+            ["regex"],
+            subst = "REGCOMP_LIBS",
+        ),
+    ],
+    # Every target that compiles or runs htslib's code depends on these checks, so refusing MSVC and
+    # clang-cl here fails a build that names htslib at analysis, before anything compiles. For
+    # Windows, upstream recommends MinGW-w64 and has verified no other environment (INSTALL), and its
+    # sources include POSIX headers, such as unistd.h and pthread.h, that the MSVC C library both
+    # compilers use lacks.
+    target_compatible_with = select({
+        "@rules_cc//cc/compiler:clang-cl": ["@platforms//:incompatible"],
+        "@rules_cc//cc/compiler:msvc-cl": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [":package_info"],
+)
+
+autoconf_hdr(
+    name = "config_h",
+    # strip_include_prefix = "." builds no include root in a repository's root package on some
+    # Bazel releases (8.4.0 among them), so the generated headers sit in private/, which :config
+    # strips.
+    out = "private/config.h",
+    template = "config.h.in",
+    deps = [":configure"],
+)
+
+write_file(
+    name = "version_h_in",
+    out = "private/version.h.in",
+    content = ["#undef HTS_VERSION_TEXT"],
+)
+
+autoconf_hdr(
+    name = "version_h",
+    out = "private/version.h",
+    template = ":version_h_in",
+    deps = [":package_info"],
+)
+
+# Upstream's Makefile records its own compiler command line here, which only hts_test_feature()
+# reports; a Bazel build has no single command line to record.
+write_file(
+    name = "config_vars_h",
+    out = "private/config_vars.h",
+    content = [
+        "#define HTS_CC \"\"",
+        "#define HTS_CPPFLAGS \"\"",
+        "#define HTS_CFLAGS \"\"",
+        "#define HTS_LDFLAGS \"\"",
+        "#define HTS_LIBS \"\"",
+        # A final newline, as upstream's config_vars.h ends.
+        "",
+    ],
+)
+
+cc_library(
+    name = "config",
+    hdrs = [
+        ":config_h",
+        ":config_vars_h",
+        ":version_h",
+    ],
+    strip_include_prefix = "private",
+    visibility = [
+        "//htscodecs/htscodecs:__pkg__",
+        "//htscodecs/tests:__pkg__",
+        "//test:__pkg__",
+    ],
+)
+
+# configure adds what its searches find to LIBS.
+autoconf_linkopts(
+    name = "linkopts",
+    vars = [
+        "LOG_LIBS",
+        "RECV_LIBS",
+        "REGCOMP_LIBS",
+    ],
+    deps = [":configure"],
+)
+
+# hfile.c registers each backend under the macro beside it; where config.h leaves that macro
+# undefined, the copy here compiles to nothing. The macros exist only where their checks run, on
+# the libcurl arm.
+autoconf_srcs(
+    name = "plugin_srcs",
+    srcs = select({
+        ":libcurl_on": {
+            "hfile_libcurl.c": "HAVE_LIBCURL",
+            "hfile_gcs.c": "ENABLE_GCS",
+            "hfile_s3.c": "ENABLE_S3",
+        },
+        "//conditions:default": {},
+    }),
+    deps = [":configure"],
+)
+
+cc_library(
+    name = "htslib",
+    srcs = [
+        # LIBHTS_OBJS (Makefile), in its order, then config.mk's plugin_OBJS, which config.mk
+        # appends to it when plugins are off.
+        ":klib_srcs",
+        "bcf_sr_sort.c",
+        "bgzf.c",
+        "errmod.c",
+        "faidx.c",
+        ":bsd_srcs",
+        "hfile.c",
+        "hts.c",
+        "hts_expr.c",
+        "hts_os.c",
+        ":openwall_md5_srcs",
+        "multipart.c",
+        "probaln.c",
+        "realn.c",
+        "regidx.c",
+        "region.c",
+        "sam.c",
+        "sam_mods.c",
+        "simd.c",
+        "synced_bcf_reader.c",
+        "vcf_sweep.c",
+        "tbx.c",
+        "textutils.c",
+        "thread_pool.c",
+        "vcf.c",
+        "vcfutils.c",
+        "//cram",
+    ] + select({
+        # Bazel 8 rejects a srcs label that yields no files, as :plugin_srcs does elsewhere.
+        ":libcurl_on": [":plugin_srcs"],
+        "//conditions:default": [],
+    }),
+    # Here, not in a library of their own, so a consumer that names @htslib depends directly on what
+    # it includes, as Bazel's layering check asks.
+    hdrs = ["//htslib:headers"],
+    copts = [
+        # Against a toolchain that defines DEBUG, which thread_pool.c reads.
+        "-UDEBUG",
+        # Upstream's CFLAGS, so a shared object built from htslib exports only the HTSLIB_EXPORT
+        # API, the symbols htslib.map lists.
+        "-fvisibility=hidden",
+    ],
+    # HAZARD: public. hfile.h exposes off_t in struct hFILE and its inline readers, and MinGW's
+    # off_t is 32 bits unless this is set, as configure sets it there. A dependent built without it
+    # reads a file through hread() as empty.
+    defines = select({
+        "@platforms//os:windows": ["_FILE_OFFSET_BITS=64"],
+        "//conditions:default": [],
+    }),
+    implementation_deps = [
+        # HAZARD: first, so <config.h> resolves here before any dependency's include path; xz's
+        # liblzma publishes a config.h of its own.
+        ":config",
+        ":internal_hdrs",
+        ":linkopts",
+        "//cram:internal_hdrs",
+        "//htscodecs/htscodecs",
+        "//htscodecs/htscodecs:internal_hdrs",
+        "//os",
+    ] + _LIBS,
+    # With strip_include_prefix, serves the headers as <htslib/NAME.h> and "htslib/NAME.h" from an
+    # include root that holds them alone.
+    include_prefix = "htslib",
+    linkopts = ["-lpthread"],
+    # It and htscodecs' libraries call one another's hidden symbols, so all are linkstatic: Bazel
+    # then never links one as a shared object of its own, where those calls go unresolved.
+    linkstatic = True,
+    strip_include_prefix = "htslib",
+    visibility = ["//visibility:public"],
+)
+
+# Not in the library's srcs: a header there reaches every dependent's compile, so a consumer's
+# #include "hts_internal.h" would compile. A header here reaches only the compiles of targets that
+# name this library.
+cc_library(
+    name = "internal_hdrs",
+    hdrs = [
+        "bcf_sr_sort.h",
+        "bgzf_internal.h",
+        "fuzz_settings.h",
+        "hfile_internal.h",
+        "hts_internal.h",
+        "sam_internal.h",
+        "textutils_internal.h",
+        "thread_pool_internal.h",
+        ":bsd_hdrs",
+        ":tz_hdrs",
+    ],
+    visibility = ["//test:__pkg__"],
+)
+
+# The Makefile's BUILT_PROGRAMS, linked as upstream links them: against the library and its LIBS.
+cc_binary(
+    name = "annot-tsv",
+    srcs = ["annot-tsv.c"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":config",
+        ":htslib",
+        # annot-tsv.c reads textutils_internal.h.
+        ":internal_hdrs",
+    ],
+)
+
+cc_binary(
+    name = "bgzip",
+    srcs = ["bgzip.c"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":config",
+        ":htslib",
+    ],
+)
+
+cc_binary(
+    name = "htsfile",
+    srcs = ["htsfile.c"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":config",
+        ":htslib",
+    ],
+)
+
+cc_binary(
+    name = "tabix",
+    srcs = ["tabix.c"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":config",
+        ":htslib",
+    ],
+)
