@@ -346,5 +346,4 @@ cargo_manifest_aspect = aspect(
     doc = "An aspect that generates Cargo metadata (Cargo.toml files) for `rust_binary` and `rust_library` targets.",
     attr_aspects = ["deps"],
     implementation = _cargo_manifest_aspect_impl,
-    toolchains = ["@rules_rust//rust:toolchain_type"],
 )

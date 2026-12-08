@@ -16,10 +16,8 @@
 
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
-load("@rules_rust//rust:rust_common.bzl", "CrateInfo", "DepInfo", "TestCrateInfo", "rust_common")
+load("@rules_rust//rust:rust_common.bzl", "CrateInfo", "DepInfo", "TestCrateInfo")
 load(":cargo_manifest.bzl", "CargoManifestInfo", "cargo_manifest_aspect")
-
-_CARGO_TOOLCHAIN_TYPE = getattr(rust_common, "cargo_toolchain_type", None)
 
 def _rust_cbindgen_library_impl(ctx):
     """'rust_cbindgen' rule implementation
@@ -113,20 +111,17 @@ def _rust_cbindgen_library_impl(ctx):
     )
 
     rust_toolchain = ctx.toolchains["@rules_rust//rust:toolchain_type"]
-    cargo_toolchain = ctx.toolchains[_CARGO_TOOLCHAIN_TYPE] if _CARGO_TOOLCHAIN_TYPE else None
-    cargo = cargo_toolchain.cargo if cargo_toolchain else rust_toolchain.cargo
-    if not cargo:
-        fail("No cargo binary found; register a @rules_rust//cargo:toolchain_type toolchain.")
+    cargo_toolchain = ctx.toolchains["@rules_rust//cargo:toolchain_type"]
 
     env = {
-        "CARGO": cargo.path,
+        "CARGO": cargo_toolchain.cargo.path,
         "HOST": rust_toolchain.exec_triple.str,
         "RUSTC": rust_toolchain.rustc.path,
         "TARGET": rust_toolchain.target_triple.str,
     }
 
     tools = depset(
-        transitive = [rust_toolchain.all_files] + ([cargo_toolchain.all_files] if cargo_toolchain else []),
+        transitive = [rust_toolchain.all_files, cargo_toolchain.all_files],
     )
 
     ctx.actions.run(
@@ -232,6 +227,7 @@ rust_cbindgen_library = rule(
     },
     toolchains = [
         "//cbindgen:cbindgen_toolchain",
+        "@rules_rust//cargo:toolchain_type",
         "@rules_rust//rust:toolchain_type",
-    ] + ([config_common.toolchain_type(_CARGO_TOOLCHAIN_TYPE, mandatory = False)] if _CARGO_TOOLCHAIN_TYPE else []),
+    ],
 )
