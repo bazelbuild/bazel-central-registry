@@ -13,7 +13,7 @@ compiler=("$@")
 probe() {
     local pattern=$1 diagnostic
     shift
-    if diagnostic=$("${compiler[@]}" -fno-diagnostics-color -c -o /dev/null "$@" 2>&1); then
+    if diagnostic=$("${compiler[@]}" "$@" 2>&1); then
         printf 'Expected the compiler probe to fail (%s).\n%s\n' "$*" "$diagnostic" >&2
         return 1
     fi

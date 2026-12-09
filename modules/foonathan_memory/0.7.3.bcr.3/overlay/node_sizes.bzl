@@ -32,6 +32,19 @@ def _container_node_sizes_impl(ctx):
         feature_configuration = features,
         variables = compile_variables,
     ))
+    env = cc_common.get_environment_variables(
+        action_name = action_name,
+        feature_configuration = features,
+        variables = compile_variables,
+    )
+    if toolchain.compiler in ["msvc-cl", "clang-cl"]:
+        args.add("/Zs")
+
+        # MSYS Bash must pass CL's slash-prefixed flags through verbatim.
+        env = dict(env, MSYS2_ARG_CONV_EXCL = "*")
+    else:
+        args.add_all(["-fno-diagnostics-color", "-fsyntax-only"])
+
     ctx.actions.run_shell(
         outputs = [ctx.outputs.out],
         inputs = depset(
@@ -40,11 +53,7 @@ def _container_node_sizes_impl(ctx):
         ),
         command = 'exec "${BASH:-bash}" "$@"',
         arguments = [args],
-        env = cc_common.get_environment_variables(
-            action_name = action_name,
-            feature_configuration = features,
-            variables = compile_variables,
-        ),
+        env = env,
         execution_requirements = {
             requirement: ""
             for requirement in cc_common.get_execution_requirements(
