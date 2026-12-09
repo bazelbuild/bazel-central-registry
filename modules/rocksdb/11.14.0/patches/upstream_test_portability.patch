@@ -32,3 +32,78 @@ diff --git a/db/db_etc2_test.cc b/db/db_etc2_test.cc
          // https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md#zstandard-frames
          // Checksum is the last 4 bytes, corrupting that part in unit test is
          // more controllable.
+diff --git a/db/db_write_buffer_manager_test.cc b/db/db_write_buffer_manager_test.cc
+--- a/db/db_write_buffer_manager_test.cc
++++ b/db/db_write_buffer_manager_test.cc
+@@ -1463,7 +1463,8 @@
+   std::unique_ptr<DB> other_db;
+   ASSERT_OK(DB::Open(options, other_dbname, &other_db));
+ 
+-  ASSERT_OK(other_db->Put(WriteOptions(), Key(1), DummyString(400 << 10)));
++  // Sized with jemalloc size-class rounding margin (448KB + 320KB < 832KB).
++  ASSERT_OK(other_db->Put(WriteOptions(), Key(1), DummyString(440 << 10)));
+   auto* other_dbimpl = static_cast_with_check<DBImpl>(other_db.get());
+   auto stop_token = other_dbimpl->TEST_write_controler().GetStopToken();
+   ASSERT_TRUE(other_dbimpl->TEST_write_controler().IsStopped());
+@@ -1473,10 +1474,10 @@
+   env_->Schedule(&test::SleepingBackgroundTask::DoSleepTask,
+                  &sleeping_task_high, Env::Priority::HIGH);
+ 
+-  ASSERT_OK(Put(Key(1), DummyString(300 << 10), WriteOptions()));
++  ASSERT_OK(Put(Key(1), DummyString(310 << 10), WriteOptions()));
+   ASSERT_FALSE(options.write_buffer_manager->ShouldFlush());
+   options.write_buffer_manager->TEST_RefreshFlushInitiatorCandidate();
+-  options.write_buffer_manager->SetBufferSize(768 << 10);
++  options.write_buffer_manager->SetBufferSize(832 << 10);
+   options.write_buffer_manager->TEST_WaitForFlushHandoffCompletion();
+ 
+   std::string prop;
+@@ -1695,7 +1696,8 @@
+   std::shared_ptr<Cache> cache =
+       NewLRUCache(4 << 20 /* capacity (4MB) */, 2 /* num_shard_bits */);
+   options.write_buffer_manager = std::make_shared<WriteBufferManager>(
+-      768 << 10 /* buffer_size (768KB) */, cost_cache_ ? cache : nullptr,
++      832 << 10 /* buffer_size (832KB, jemalloc rounding margin) */,
++      cost_cache_ ? cache : nullptr,
+       false /* allow_stall */, WriteBufferFlushPolicy::kFlushLargestAcrossDBs);
+ 
+   Reopen(options);
+@@ -1723,8 +1725,8 @@
+   };
+   Defer release_on_exit([&] { release_background_work(); });
+ 
+-  ASSERT_OK(other_db->Put(WriteOptions(), Key(1), DummyString(400 << 10)));
+-  ASSERT_OK(Put(Key(1), DummyString(300 << 10), WriteOptions()));
++  ASSERT_OK(other_db->Put(WriteOptions(), Key(1), DummyString(440 << 10)));
++  ASSERT_OK(Put(Key(1), DummyString(310 << 10), WriteOptions()));
+   ASSERT_TRUE(options.write_buffer_manager->ShouldFlush());
+   options.write_buffer_manager->TEST_RefreshFlushInitiatorCandidate();
+ 
+@@ -1833,7 +1835,8 @@
+   std::shared_ptr<Cache> cache =
+       NewLRUCache(4 << 20 /* capacity (4MB) */, 2 /* num_shard_bits */);
+   options.write_buffer_manager = std::make_shared<WriteBufferManager>(
+-      2304 << 10 /* buffer_size (2.25MB) */, cost_cache_ ? cache : nullptr,
++      2560 << 10 /* buffer_size (2.5MB, jemalloc rounding margin) */,
++      cost_cache_ ? cache : nullptr,
+       false /* allow_stall */, WriteBufferFlushPolicy::kFlushLargestAcrossDBs);
+ 
+   Reopen(options);
+@@ -1862,7 +1864,7 @@
+   FlushOptions flush_options;
+   flush_options.wait = false;
+   ASSERT_OK(other_db->Flush(flush_options));
+-  ASSERT_OK(other_db->Put(WriteOptions(), Key(2), DummyString(1400 << 10)));
++  ASSERT_OK(other_db->Put(WriteOptions(), Key(2), DummyString(1500 << 10)));
+   ASSERT_OK(Put(Key(1), DummyString(500 << 10), WriteOptions()));
+   ASSERT_FALSE(options.write_buffer_manager->ShouldFlush());
+ 
+@@ -1885,7 +1888,7 @@
+   });
+ 
+   options.write_buffer_manager->TEST_RefreshFlushInitiatorCandidate();
+-  ASSERT_OK(Put(Key(2), DummyString(200 << 10), WriteOptions()));
++  ASSERT_OK(Put(Key(2), DummyString(300 << 10), WriteOptions()));
+   {
+     InstrumentedMutexLock l(&mu);
+     const uint64_t deadline = env_->NowMicros() + 30 * 1000 * 1000;
