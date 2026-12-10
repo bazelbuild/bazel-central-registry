@@ -1,0 +1,108 @@
+"Bazel dependencies"
+
+module(
+    name = "rules_lint",
+    bazel_compatibility = [">=7.6.0"],
+    compatibility_level = 1,
+    version = "3.0.0-alpha.1",
+)
+
+# NOTE: when publishing to BCR, we patch this to be True, as we publish pre-built binaries with our releases.
+IS_RELEASE = True
+
+# We don't actually depend directly on aspect_bazel_lib, but we do require this
+# version be used transitively so that it doesn't produce conflicting actions
+# with the bazel_lib module we use.
+# see https://github.com/bazelbuild/bazel/pull/25509
+bazel_dep(name = "aspect_bazel_lib", version = "2.22.0", repo_name = None)
+
+# Require reproducible Node.js toolchain repositories for the repo contents cache.
+bazel_dep(name = "rules_nodejs", version = "6.7.4", repo_name = None)
+
+# Needed in the root because we use js_lib_helpers in our aspect impl
+# 3.1.2 avoids pulling in aspect_bazel_lib through tar.bzl.
+bazel_dep(name = "aspect_rules_js", version = "3.1.2")
+bazel_dep(name = "bazel_features", version = "1.0.0")
+
+# 3.8.0 defers the bats-core download until a Bats target needs it.
+bazel_dep(name = "bazel_lib", version = "3.8.0")
+bazel_dep(name = "bazel_skylib", version = "1.8.1")
+bazel_dep(name = "diff.bzl", version = "0.5.1")
+bazel_dep(name = "jq.bzl", version = "0.6.0")
+bazel_dep(name = "platforms", version = "0.0.7")
+bazel_dep(name = "rules_multirun", version = "0.9.0")
+bazel_dep(name = "rules_multitool", version = "0.11.0")
+bazel_dep(name = "rules_shell", version = "0.5.0")
+bazel_dep(name = "rules_java", version = "7.0.6")
+bazel_dep(name = "rules_cc", version = "0.2.0")
+
+# Needed in the root because we dereference ProtoInfo in our aspect impl
+bazel_dep(name = "rules_proto", version = "7.1.0")
+
+# Needed in the root because we dereference PyInfo in our ty aspect impl
+bazel_dep(name = "rules_python", version = "0.26.0")
+
+# Needed in the root because we dereference the toolchain in our aspect impl
+# 0.5.4 marks checksum-pinned toolchain repositories as reproducible.
+bazel_dep(name = "rules_buf", version = "0.5.4")
+
+bazel_lib_toolchains = use_extension("@bazel_lib//lib:extensions.bzl", "toolchains")
+bazel_lib_toolchains.coreutils()
+use_repo(bazel_lib_toolchains, "coreutils_toolchains")
+
+register_toolchains("@coreutils_toolchains//:all")
+
+multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")
+multitool.hub(lockfile = "//format:multitool.lock.json")
+multitool.hub(lockfile = "//lint:multitool.lock.json")
+use_repo(multitool, "multitool")
+
+rules_lint_toolchains = use_extension("@rules_lint//lint:extensions.bzl", "toolchains")
+rules_lint_toolchains.sarif_parser()
+rules_lint_toolchains.gopackagesdriver()
+use_repo(rules_lint_toolchains, "gopackagesdriver_toolchains", "sarif_parser_toolchains")
+
+register_toolchains("@sarif_parser_toolchains//:all", "@gopackagesdriver_toolchains//:all")
+
+# The Go linter already loads rules_go providers and package metadata; prebuilts
+# remove helper source builds, but published modules still need these loads.
+# 0.61.0 fixes the package metadata aspect's cgo test inputs (rules_go#4589).
+bazel_dep(
+    name = "rules_go",
+    version = "0.61.0",
+    repo_name = "io_bazel_rules_go",
+)
+
+####### Dev dependencies ########
+
+bazel_dep(name = "bazelrc-preset.bzl", version = "1.9.2", dev_dependency = True)
+bazel_dep(name = "protobuf", version = "33.4", dev_dependency = True)
+
+# Build tools from source in development; published releases use prebuilts.
+bazel_dep(
+    name = "gazelle",
+    version = "0.43.0",
+    dev_dependency = IS_RELEASE,
+)
+
+go_sdk = use_extension(
+    "@io_bazel_rules_go//go:extensions.bzl",
+    "go_sdk",
+    dev_dependency = IS_RELEASE,
+)
+
+# rules_buf can select Gazelle whose repository tools require Go >=1.24.12.
+go_sdk.download(version = "1.24.12")
+
+go_deps = use_extension(
+    "@gazelle//:extensions.bzl",
+    "go_deps",
+    dev_dependency = IS_RELEASE,
+)
+go_deps.from_file(go_mod = "//:go.mod")
+use_repo(
+    go_deps,
+    "com_github_onsi_gomega",
+    "com_github_reviewdog_errorformat",
+    "org_golang_x_tools",
+)
