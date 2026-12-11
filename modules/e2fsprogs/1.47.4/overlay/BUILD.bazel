@@ -155,6 +155,9 @@ expand_template(
         "#define SIZEOF_SHORT 2",
         "#define SIZEOF_TIME_T 8",
         "#define SIZEOF_VOID_P 8",
+        "#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__",
+        "#define WORDS_BIGENDIAN 1",
+        "#endif",
         "#define STDC_HEADERS 1",
         "#define TLS _Thread_local",
         "#ifndef _ALL_SOURCE",
@@ -208,7 +211,11 @@ expand_template(
         "@PUBLIC_CONFIG_HEADER@": """/* These defines are needed for the public ext2fs.h header file */
 #define HAVE_SYS_TYPES_H 1
 #define SIZEOF_TIME_T 8
-#undef WORDS_BIGENDIAN""",
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define WORDS_BIGENDIAN 1
+#else
+#undef WORDS_BIGENDIAN
+#endif""",
         "@SIZEOF_INT@": "4",
         "@SIZEOF_LONG@": "8",
         "@SIZEOF_LONG_LONG@": "8",
@@ -556,9 +563,15 @@ alias(
     visibility = ["//visibility:public"],
 )
 
-alias(
+# Stage the stripped binary under a separate directory so its basename remains
+# `mkfs.ext4`; mke2fs derives the filesystem type from the suffix after `mkfs.`
+# when `-t` is omitted.
+copy_file(
     name = "mkfs_ext4.stripped",
-    actual = ":mkfs.ext4.stripped",
+    src = ":mkfs.ext4.stripped",
+    out = "stripped/mkfs.ext4",
+    is_executable = True,
+    target_compatible_with = LINUX_64BIT_LE_COMPATIBLE,
     visibility = ["//visibility:public"],
 )
 
@@ -569,6 +582,7 @@ write_file(
         "#!/bin/sh",
         "set -eu",
         "mkfs=\"$1\"",
+        "test \"$(basename \"${mkfs}\")\" = \"mkfs.ext4\"",
         "\"${mkfs}\" -V",
         "img=\"${TEST_TMPDIR}/test.ext4\"",
         "dd if=/dev/zero of=\"${img}\" bs=1024 count=8192 2>/dev/null",
@@ -585,5 +599,14 @@ sh_test(
     srcs = [":mkfs_ext4_test_script"],
     args = ["$(rootpath :mkfs.ext4)"],
     data = [":mkfs.ext4"],
+    target_compatible_with = LINUX_64BIT_LE_COMPATIBLE,
+)
+
+sh_test(
+    name = "mkfs_ext4_stripped_test",
+    size = "small",
+    srcs = [":mkfs_ext4_test_script"],
+    args = ["$(rootpath :mkfs_ext4.stripped)"],
+    data = [":mkfs_ext4.stripped"],
     target_compatible_with = LINUX_64BIT_LE_COMPATIBLE,
 )
