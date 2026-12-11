@@ -14,7 +14,8 @@
  *   --expect   test.pl's test_cmd (test.pl:239): equal once both have CRLF turned into LF.
  *   --cmp      test.pl's cmp of a command's output (as in test_bgzip): equal byte for byte.
  *   --sed-cmp  simple_test_driver.sh (lines 63-64): stdout passed through sed, which prints each
- *              line and so ends the last one with a newline, then equal byte for byte.
+ *              line and so ends the last one with a newline, then equal byte for byte. On Windows
+ *              sed reads text mode and doesn't see a line's ending CR, so there CRLF becomes LF.
  * The first step that fails ends the test with a failing status. */
 #include <errno.h>
 #include <fcntl.h>
@@ -102,10 +103,19 @@ static char *slurp(const char *path, size_t *len, int fold_crlf) {
     return data;
 }
 
+/* Whether sed drops the CR of a CRLF line ending as it reads, as it does where text and binary
+ * files differ (GNU sed's --binary turns that off). */
+#ifdef _WIN32
+#define SED_FOLDS_CRLF 1
+#else
+#define SED_FOLDS_CRLF 0
+#endif
+
 static int same_output(enum compare how, const char *expected_path, const char *actual_path) {
     size_t elen, alen, line = 1;
     char *expected = slurp(expected_path, &elen, how == COMPARE_TEST_CMD);
-    char *actual = slurp(actual_path, &alen, how == COMPARE_TEST_CMD);
+    char *actual = slurp(actual_path, &alen,
+                         how == COMPARE_TEST_CMD || (how == COMPARE_SED_CMP && SED_FOLDS_CRLF));
     /* slurp leaves a byte spare for this. */
     if (how == COMPARE_SED_CMP && alen > 0 && actual[alen - 1] != '\n') actual[alen++] = '\n';
     for (size_t i = 0; i < elen && i < alen; i++) {
