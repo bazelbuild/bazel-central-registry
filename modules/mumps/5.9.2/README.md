@@ -1,0 +1,57 @@
+# MUMPS 5.9.2
+
+This entry provides `@mumps//:mumps` (also `@mumps` and `@mumps//:dmumps`), a
+source-built sequential double precision MUMPS C library. Matrix indices use
+the upstream 32-bit configuration; the nonzero count uses the upstream 64-bit
+type. The single precision implementation required internally by MUMPS 5.9 is
+also compiled. Complex arithmetic, distributed MPI, OpenMP, GPU support, METIS,
+and Scotch are not enabled.
+
+The target supplies position independent static libraries, suitable for linking
+into a consumer's executable or shared library.
+
+The source archive is the MUMPS 5.9.2 tarball mirrored by COIN-OR's
+ThirdParty-Mumps download site, pinned by SHA-256. The upstream source
+is unmodified. A small generated configuration header selects 32-bit indices,
+and a Bazel symlink action exposes the sequential MPI header as `mumps_mpi.h`.
+The sequential implementation still uses MPI symbol names, so this target must
+not be linked with a separate MPI implementation in the same binary.
+
+## Dependencies and toolchains
+
+- PORD is included in the upstream archive and enabled for ordering. Its license
+  information is in upstream `PORD/README`.
+- `openblas@0.3.29.bcr.1` supplies source-built BLAS and LAPACK. That existing
+  module invokes `python3` from `PATH` for wrapper generation.
+- `gcc_toolchain@0.13.0` supplies the pinned GCC 16.2.0 Fortran compiler and
+  runtime. The module registers only its Fortran toolchains, leaving C/C++
+  toolchain selection to the consumer. The Fortran pin is independent of the
+  GCC C/C++ version flag. The default execution platform is Linux
+  x86_64, with Linux x86_64 and aarch64 target toolchains using a glibc 2.26
+  sysroot. Musl is not covered by this configuration.
+- `fortran.bzl` passes the selected toolchain's `libgfortran.a` and, when
+  present, `libquadmath.a` to downstream C/C++ links. It does not search the host
+  filesystem for these libraries. A replacement Fortran toolchain must implement
+  the GCC toolchain's Fortran actions and provide those runtime archives.
+
+The MUMPS license is in upstream `LICENSE` and `doc/CeCILL-C_V1-en.txt`; the
+public targets export these files.
+
+`bcr_test` solves a small symmetric indefinite system through the double
+precision C API.
+
+## Maintaining the overlay
+
+`mumps_sources.bzl` is generated from upstream `src/Makefile`,
+`PORD/lib/Makefile`, and the Fortran module declarations and uses. Regenerate it
+after extracting the pinned source archive:
+
+```sh
+python3 overlay/generate_sources.py /path/to/MUMPS-source overlay/mumps_sources.bzl
+buildifier overlay/mumps_sources.bzl
+```
+
+The internal Fortran rule declares each module file and dependency explicitly,
+compiles position independent objects, and returns a `CcInfo` with the archive
+and runtime libraries. C source targets use `alwayslink` because MUMPS has calls
+in both directions between its C and Fortran archives.
