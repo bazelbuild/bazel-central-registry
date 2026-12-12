@@ -1,0 +1,194 @@
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+# A verbatim copy of htscodecs, so the host's metadata isn't listed beside it.
+package(default_package_metadata = [":htscodecs_metadata"])
+
+license(
+    name = "htscodecs_license",
+    # ScanCode matches htscodecs' LICENSE.md to BSD-3-Clause at full coverage; its file headers,
+    # copied here, carry cram/'s near-match text.
+    kind = "@package_metadata//licenses/spdx:BSD-3-Clause",
+    text = "LICENSE.htscodecs",
+)
+
+package_metadata(
+    name = "htscodecs_metadata",
+    attributes = [":htscodecs_license"],
+    purl = "pkg:github/samtools/htscodecs@1.6.7",  # HTSCODECS_VERSION_TEXT in version.h
+    visibility = ["//htscodecs/tests:__pkg__"],
+)
+
+license(
+    name = "ryg_rans_license",
+    kind = "@package_metadata//licenses/spdx:CC0-1.0",
+    text = "LICENSE.ryg_rans",
+)
+
+package_metadata(
+    name = "ryg_rans_metadata",
+    attributes = [":ryg_rans_license"],
+    purl = "pkg:github/rygorous/ryg_rans",
+)
+
+filegroup(
+    name = "ryg_rans_hdrs",
+    srcs = [
+        "rANS_byte.h",
+        "rANS_word.h",
+    ],
+    applicable_licenses = [
+        ":htscodecs_metadata",
+        ":ryg_rans_metadata",
+    ],
+)
+
+license(
+    name = "shelwien_rangecoder_license",
+    kind = "//:public_domain",
+    text = "LICENSE.shelwien-rangecoder",
+)
+
+package_metadata(
+    name = "shelwien_rangecoder_metadata",
+    attributes = [":shelwien_rangecoder_license"],
+    purl = "pkg:generic/shelwien-rangecoder",
+)
+
+filegroup(
+    name = "shelwien_rangecoder_hdrs",
+    srcs = ["c_range_coder.h"],
+    applicable_licenses = [
+        ":htscodecs_metadata",
+        ":shelwien_rangecoder_metadata",
+    ],
+)
+
+# Upstream's HTSCODECS_OBJS, which libhts takes in whole when it bundles htscodecs. It reads
+# htslib's config.h and calls nothing in htslib.
+cc_library(
+    name = "htscodecs",
+    srcs = [
+        # HTSCODECS_SOURCES (htscodecs_bundled.mk), in its order, less the three x86 SIMD sources
+        # below.
+        "arith_dynamic.c",
+        "fqzcomp_qual.c",
+        "htscodecs.c",
+        "pack.c",
+        "rANS_static4x16pr.c",
+        "rANS_static32x16pr_neon.c",
+        "rANS_static32x16pr.c",
+        "rANS_static.c",
+        "rle.c",
+        "tokenise_name3.c",
+        "utils.c",
+    ],
+    copts = ["-fvisibility=hidden"],
+    implementation_deps = [
+        ":internal_hdrs",
+        ":rANS_static32x16pr_avx2",
+        ":rANS_static32x16pr_avx512",
+        ":rANS_static32x16pr_sse4",
+        "//:config",
+    ] + select({
+        # arith_dynamic.c's bzip2 codec, which config.h's HAVE_LIBBZ2 turns on.
+        "//:bz2_on": ["@bzip2//:bz2"],
+        "//conditions:default": [],
+    }),
+    # utils.c and rANS_static4x16pr.c call pthread_once and pthread's thread-specific data. The
+    # Makefile links the check programs, which link this library alone, with -lpthread, as it links
+    # libhts.
+    linkopts = ["-lpthread"],
+    linkstatic = True,
+    visibility = [
+        "//:__pkg__",
+        "//htscodecs/tests:__pkg__",
+    ],
+)
+
+cc_library(
+    name = "internal_hdrs",
+    hdrs = [
+        "arith_dynamic.h",
+        "c_simple_model.h",
+        "fqzcomp_qual.h",
+        "htscodecs.h",
+        "htscodecs_endian.h",
+        "pack.h",
+        "permute.h",
+        "pooled_alloc.h",
+        "rANS_static.h",
+        "rANS_static16_int.h",
+        "rANS_static32x16pr.h",
+        "rANS_static4x16.h",
+        "rle.h",
+        "tokenise_name3.h",
+        "utils.h",
+        "varint.h",
+        "varint2.h",
+        "version.h",
+        ":ryg_rans_hdrs",
+        ":shelwien_rangecoder_hdrs",
+    ],
+    visibility = [
+        "//:__pkg__",
+        "//htscodecs/tests:__pkg__",
+    ],
+)
+
+# The Makefile compiles each of these with flags of its own (TARGET_CFLAGS), the flags its configure
+# probe in //:configure tries. Without its HAVE_ macro, or off x86_64, each compiles to nothing.
+# They and the rANS core call each other, so the core's library depends on them and both depend on
+# :internal_hdrs for the headers.
+cc_library(
+    name = "rANS_static32x16pr_avx2",
+    srcs = ["rANS_static32x16pr_avx2.c"],
+    copts = select({
+        "@platforms//cpu:x86_64": [
+            "-mavx2",
+            "-mpopcnt",
+        ],
+        "//conditions:default": [],
+    }) + ["-fvisibility=hidden"],
+    implementation_deps = [
+        ":internal_hdrs",
+        "//:config",
+    ],
+    linkstatic = True,
+)
+
+cc_library(
+    name = "rANS_static32x16pr_avx512",
+    srcs = ["rANS_static32x16pr_avx512.c"],
+    copts = select({
+        "@platforms//cpu:x86_64": [
+            "-mavx512f",
+            "-mpopcnt",
+        ],
+        "//conditions:default": [],
+    }) + ["-fvisibility=hidden"],
+    implementation_deps = [
+        ":internal_hdrs",
+        "//:config",
+    ],
+    linkstatic = True,
+)
+
+cc_library(
+    name = "rANS_static32x16pr_sse4",
+    srcs = ["rANS_static32x16pr_sse4.c"],
+    copts = select({
+        "@platforms//cpu:x86_64": [
+            "-msse4.1",
+            "-mssse3",
+            "-mpopcnt",
+        ],
+        "//conditions:default": [],
+    }) + ["-fvisibility=hidden"],
+    implementation_deps = [
+        ":internal_hdrs",
+        "//:config",
+    ],
+    linkstatic = True,
+)
