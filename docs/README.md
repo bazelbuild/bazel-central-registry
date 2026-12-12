@@ -175,7 +175,7 @@ Then follow the instructions to run the build locally.
 
 Major breaking changes in Bazel are guarded by [incompatible flags](https://bazel.build/release/backward-compatibility). To assist the community with migration, BCR presubmit tests new modules against these flags using Bazelisk's [--migrate](https://github.com/bazelbuild/bazelisk/tree/master?tab=readme-ov-file#--migrate) feature, providing module maintainers with early warnings.
 
-By default, the flags tested are fetched from [incompatible_flag.yml](/incompatible_flags.yml), but they can be overridden in the `presubmit.yml` file for a specific module version.
+By default, the flags tested are fetched from [incompatible_flags.yml](/incompatible_flags.yml), but they can be overridden in the `presubmit.yml` file for a specific module version.
 
 In the YAML files, you can specify a top-level `incompatible_flags` field in the format of:
 
@@ -196,7 +196,7 @@ If you need to temporarily skip incompatible flags testing, comment `@bazel-io s
 
 For an overview result of testing top BCR modules with incompatible flags, you can check the nightly build of [BCR Bazel Compatibility Test](https://buildkite.com/bazel/bcr-bazel-compatibility-test).
 
-Before adding a flag in [incompatible_flag.yml](/incompatible_flags.yml), please make sure the most commonly used modules are fixed, otherwise migration for other modules will be blocked without any workaround.
+Before adding a flag in [incompatible_flags.yml](/incompatible_flags.yml), please make sure the most commonly used modules are fixed, otherwise migration for other modules will be blocked without any workaround.
 
 ### Downstream test
 
