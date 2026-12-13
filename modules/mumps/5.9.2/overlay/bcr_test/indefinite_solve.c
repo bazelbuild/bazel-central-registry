@@ -33,7 +33,7 @@ int main(void) {
   solver.job = -2;
   dmumps_c(&solver);
   MPI_Finalize();
-  if (status < 0 || fabs(rhs[0] - 1.0) > 1e-10 || fabs(rhs[1] - 2.0) > 1e-10) {
+  if (status < 0 || !(fabs(rhs[0] - 1.0) <= 1e-10 && fabs(rhs[1] - 2.0) <= 1e-10)) {
     fprintf(stderr, "MUMPS solve failed: status=%d x=(%.12g, %.12g)\n", status, rhs[0], rhs[1]);
     return 1;
   }

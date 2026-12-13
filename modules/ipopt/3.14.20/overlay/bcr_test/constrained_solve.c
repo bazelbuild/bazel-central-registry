@@ -66,12 +66,13 @@ int ipopt_constrained_solve(void) {
     FreeIpoptProblem(problem);
     return 1;
   }
-  ipnumber x[] = {0.2, 0.2}, g[1], value;
+  ipnumber x[] = {0.2, 0.2}, g[] = {NAN}, value = NAN;
   int evaluations = 0;
   enum ApplicationReturnStatus status = IpoptSolve(problem, x, g, &value, NULL, NULL, NULL, &evaluations);
   FreeIpoptProblem(problem);
-  if (status != Solve_Succeeded || evaluations < 2 || fabs(x[0] - 0.5) > 1e-6 ||
-      fabs(x[1] - 1.5) > 1e-6 || fabs(g[0] - 2.0) > 1e-6 || fabs(value - 0.5) > 1e-6) {
+  if (status != Solve_Succeeded || evaluations < 2 ||
+      !(fabs(x[0] - 0.5) <= 1e-6 && fabs(x[1] - 1.5) <= 1e-6 &&
+        fabs(g[0] - 2.0) <= 1e-6 && fabs(value - 0.5) <= 1e-6)) {
     fprintf(stderr, "solve failed: status=%d x=(%.12g, %.12g) g=%.12g objective=%.12g evaluations=%d\n",
             status, x[0], x[1], g[0], value, evaluations);
     return 1;
