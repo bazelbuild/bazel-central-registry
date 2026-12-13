@@ -1,0 +1,590 @@
+"""Bazel BUILD overlay for BLASFEO 0.1.4.3."""
+
+load("@bazel_skylib//lib:selects.bzl", "selects")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "int_flag", "string_flag")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load(":blasfeo_config.bzl", "blasfeo_k_max_stack_defines", "blasfeo_target_header")
+load(
+    ":blasfeo_targets.bzl",
+    "ALWAYS_COMMON_SRCS",
+    "AUX_HP_CM_SRCS",
+    "BLAS_CM_SRCS",
+    "BLAS_SRCS",
+    "HP_CM_REF_SRCS",
+    "HP_CM_SRCS",
+    "HP_PM_SRCS",
+    "KERNEL_GROUPS",
+    "REF_BLAS_SRCS",
+    "REF_SRCS",
+    "TARGETS",
+    "TEXTUAL_HDRS",
+)
+
+package(default_visibility = ["//visibility:private"])
+
+exports_files(["LICENSE.txt"])
+
+# ---------------------------------------------------------------------------
+# Public build settings
+# ---------------------------------------------------------------------------
+
+string_flag(
+    name = "target",
+    build_setting_default = "AUTO",
+    values = ["AUTO"] + sorted(TARGETS.keys()),
+    visibility = ["//visibility:public"],
+)
+
+string_flag(
+    name = "la",
+    build_setting_default = "HIGH_PERFORMANCE",
+    values = [
+        "HIGH_PERFORMANCE",
+        "REFERENCE",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+string_flag(
+    name = "mf",
+    build_setting_default = "PANELMAJ",
+    values = [
+        "PANELMAJ",
+        "COLMAJ",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "blas_api",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "fortran_blas_api",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "ext_dep",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "ext_dep_malloc",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "runtime_checks",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+int_flag(
+    name = "k_max_stack",
+    build_setting_default = 300,
+    visibility = ["//visibility:public"],
+)
+
+# ---------------------------------------------------------------------------
+# Public option config_settings
+# ---------------------------------------------------------------------------
+
+config_setting(
+    name = "la_high_performance",
+    flag_values = {":la": "HIGH_PERFORMANCE"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "la_reference",
+    flag_values = {":la": "REFERENCE"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "mf_panelmaj",
+    flag_values = {":mf": "PANELMAJ"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "mf_colmaj",
+    flag_values = {":mf": "COLMAJ"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "blas_api_enabled",
+    flag_values = {":blas_api": "true"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "fortran_blas_api_enabled",
+    flag_values = {":fortran_blas_api": "true"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "ext_dep_enabled",
+    flag_values = {":ext_dep": "true"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "ext_dep_disabled",
+    flag_values = {":ext_dep": "false"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "ext_dep_malloc_enabled",
+    flag_values = {":ext_dep_malloc": "true"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "ext_dep_malloc_disabled",
+    flag_values = {":ext_dep_malloc": "false"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "_runtime_checks_enabled",
+    flag_values = {":runtime_checks": "true"},
+)
+
+# ---------------------------------------------------------------------------
+# Hermetic AUTO target resolution & public effective target config_settings
+# ---------------------------------------------------------------------------
+
+config_setting(
+    name = "_auto_linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+    flag_values = {":target": "AUTO"},
+)
+
+config_setting(
+    name = "_auto_macos_x86_64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:x86_64",
+    ],
+    flag_values = {":target": "AUTO"},
+)
+
+config_setting(
+    name = "_auto_macos_arm64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+    ],
+    flag_values = {":target": "AUTO"},
+)
+
+config_setting(
+    name = "_auto_linux_arm64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+    ],
+    flag_values = {":target": "AUTO"},
+)
+
+config_setting(
+    name = "_auto_windows",
+    constraint_values = ["@platforms//os:windows"],
+    flag_values = {":target": "AUTO"},
+)
+
+_AUTO_OVERRIDES = {
+    "X64_INTEL_HASWELL": [":_auto_linux_x86_64", ":_auto_macos_x86_64"],
+    "ARMV8A_APPLE_M1": [":_auto_macos_arm64"],
+    "ARMV8A_ARM_CORTEX_A57": [":_auto_linux_arm64"],
+    "GENERIC": [":_auto_windows"],
+}
+
+[
+    config_setting(
+        name = "_flag_" + t.lower(),
+        flag_values = {":target": t},
+    )
+    for t in TARGETS
+]
+
+[
+    selects.config_setting_group(
+        name = "effective_target_" + t.lower(),
+        match_any = [":_flag_" + t.lower()] + _AUTO_OVERRIDES.get(t, []),
+        visibility = ["//visibility:public"],
+    )
+    for t in TARGETS
+]
+
+# Public ISA capability groups (consumed by @hpipm and downstream users).
+selects.config_setting_group(
+    name = "isa_avx512",
+    match_any = [":effective_target_x64_intel_skylake_x"],
+    visibility = ["//visibility:public"],
+)
+
+selects.config_setting_group(
+    name = "isa_avx2",
+    match_any = [
+        ":effective_target_x64_intel_skylake_x",
+        ":effective_target_x64_intel_haswell",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+selects.config_setting_group(
+    name = "isa_avx",
+    match_any = [
+        ":effective_target_x64_intel_skylake_x",
+        ":effective_target_x64_intel_haswell",
+        ":effective_target_x64_intel_sandy_bridge",
+        ":effective_target_x64_amd_bulldozer",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+selects.config_setting_group(
+    name = "isa_neon",
+    match_any = [
+        ":effective_target_" + t.lower()
+        for t, spec in TARGETS.items()
+        if spec.cpu in ("aarch64", "armv7")
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Private CPU-family groupings for alignment kernel and compatibility checks.
+selects.config_setting_group(
+    name = "_isa_x64",
+    match_any = [
+        ":effective_target_" + t.lower()
+        for t, spec in TARGETS.items()
+        if spec.cpu == "x86_64"
+    ],
+)
+
+selects.config_setting_group(
+    name = "_isa_armv8a",
+    match_any = [
+        ":effective_target_" + t.lower()
+        for t, spec in TARGETS.items()
+        if spec.cpu == "aarch64"
+    ],
+)
+
+selects.config_setting_group(
+    name = "_isa_armv7a",
+    match_any = [
+        ":effective_target_" + t.lower()
+        for t, spec in TARGETS.items()
+        if spec.cpu == "armv7"
+    ],
+)
+
+selects.config_setting_group(
+    name = "_target_non_generic",
+    match_any = [
+        ":effective_target_" + t.lower()
+        for t in TARGETS
+        if t != "GENERIC"
+    ],
+)
+
+selects.config_setting_group(
+    name = "_msvc_non_generic",
+    match_all = [
+        "@rules_cc//cc/compiler:msvc-cl",
+        ":_target_non_generic",
+    ],
+)
+
+# ---------------------------------------------------------------------------
+# Private backend/format/kernel selection groups
+# ---------------------------------------------------------------------------
+
+[
+    selects.config_setting_group(
+        name = "_kgroup_" + group_name,
+        match_any = [
+            ":effective_target_" + t.lower()
+            for t, spec in TARGETS.items()
+            if spec.kernel_group == group_name
+        ],
+    )
+    for group_name in KERNEL_GROUPS
+    if group_name != "generic"
+]
+
+config_setting(
+    name = "_hp_pm",
+    flag_values = {
+        ":la": "HIGH_PERFORMANCE",
+        ":mf": "PANELMAJ",
+    },
+)
+
+selects.config_setting_group(
+    name = "_panel_dp4_sp8",
+    match_any = [
+        ":effective_target_x64_intel_haswell",
+        ":effective_target_x64_intel_sandy_bridge",
+    ],
+)
+
+filegroup(
+    name = "_target_kernel_srcs",
+    srcs = select(
+        {
+            ":_kgroup_" + group_name: srcs
+            for group_name, srcs in KERNEL_GROUPS.items()
+            if group_name != "generic"
+        } | {
+            "//conditions:default": KERNEL_GROUPS["generic"],
+        },
+    ),
+)
+
+filegroup(
+    name = "_hp_pm_panel_srcs",
+    srcs = select({
+        ":effective_target_x64_intel_skylake_x": HP_PM_SRCS["dp8_sp16"],
+        ":_panel_dp4_sp8": HP_PM_SRCS["dp4_sp8"],
+        "//conditions:default": HP_PM_SRCS["dp4_sp4"],
+    }),
+)
+
+# Exhaustive 8-way (la, mf, blas_api) settings.
+config_setting(
+    name = "_hp_pm_no_blas",
+    flag_values = {
+        ":la": "HIGH_PERFORMANCE",
+        ":mf": "PANELMAJ",
+        ":blas_api": "false",
+    },
+)
+
+config_setting(
+    name = "_hp_pm_blas",
+    flag_values = {
+        ":la": "HIGH_PERFORMANCE",
+        ":mf": "PANELMAJ",
+        ":blas_api": "true",
+    },
+)
+
+config_setting(
+    name = "_hp_cm_no_blas",
+    flag_values = {
+        ":la": "HIGH_PERFORMANCE",
+        ":mf": "COLMAJ",
+        ":blas_api": "false",
+    },
+)
+
+config_setting(
+    name = "_hp_cm_blas",
+    flag_values = {
+        ":la": "HIGH_PERFORMANCE",
+        ":mf": "COLMAJ",
+        ":blas_api": "true",
+    },
+)
+
+config_setting(
+    name = "_ref_pm_no_blas",
+    flag_values = {
+        ":la": "REFERENCE",
+        ":mf": "PANELMAJ",
+        ":blas_api": "false",
+    },
+)
+
+config_setting(
+    name = "_ref_pm_blas",
+    flag_values = {
+        ":la": "REFERENCE",
+        ":mf": "PANELMAJ",
+        ":blas_api": "true",
+    },
+)
+
+config_setting(
+    name = "_ref_cm_no_blas",
+    flag_values = {
+        ":la": "REFERENCE",
+        ":mf": "COLMAJ",
+        ":blas_api": "false",
+    },
+)
+
+config_setting(
+    name = "_ref_cm_blas",
+    flag_values = {
+        ":la": "REFERENCE",
+        ":mf": "COLMAJ",
+        ":blas_api": "true",
+    },
+)
+
+# ---------------------------------------------------------------------------
+# Generated header & private K_MAX_STACK define
+# ---------------------------------------------------------------------------
+
+_NON_GENERIC_TARGETS = [t for t in sorted(TARGETS.keys()) if t != "GENERIC"]
+
+blasfeo_target_header(
+    name = "blasfeo_target_h",
+    out = "include/blasfeo_target.h",
+    blas_api = ":blas_api",
+    effective_target = select(
+        {":effective_target_" + t.lower(): t for t in _NON_GENERIC_TARGETS} |
+        {"//conditions:default": "GENERIC"},
+    ),
+    ext_dep = ":ext_dep",
+    ext_dep_malloc = ":ext_dep_malloc",
+    fortran_blas_api = ":fortran_blas_api",
+    la = ":la",
+    mf = ":mf",
+    template = "blasfeo_target.h.in",
+)
+
+blasfeo_k_max_stack_defines(
+    name = "_k_max_stack_defines",
+    k_max_stack = ":k_max_stack",
+)
+
+# ---------------------------------------------------------------------------
+# Main library target
+# ---------------------------------------------------------------------------
+
+cc_library(
+    name = "blasfeo",
+    srcs = ALWAYS_COMMON_SRCS + select({
+        ":_isa_x64": ["kernel/sse3/kernel_align_x64.S"],
+        "//conditions:default": ["kernel/generic/kernel_align_generic.c"],
+    }) + select({
+        ":la_high_performance": [":_target_kernel_srcs"],
+        ":la_reference": [],
+    }) + select({
+        ":_hp_pm": [":_hp_pm_panel_srcs"],
+        "//conditions:default": [],
+    }) + select({
+        ":_hp_pm_no_blas": REF_SRCS,
+        ":_hp_pm_blas": REF_SRCS + BLAS_SRCS + HP_CM_SRCS,
+        ":_hp_cm_no_blas": AUX_HP_CM_SRCS + HP_CM_SRCS + HP_CM_REF_SRCS,
+        ":_hp_cm_blas": AUX_HP_CM_SRCS + HP_CM_SRCS + HP_CM_REF_SRCS + BLAS_CM_SRCS,
+        ":_ref_pm_no_blas": REF_SRCS,
+        # Upstream blas_api/{saxpy,sdot}.c unconditionally call kernel_{saxpy,sdot}_11_lib
+        # even under LA=REFERENCE; include those two portable kernels for shared-lib linking.
+        ":_ref_pm_blas": REF_SRCS + BLAS_SRCS + REF_BLAS_SRCS + [
+            "kernel/generic/kernel_saxpy_lib.c",
+            "kernel/generic/kernel_sdot_lib.c",
+        ],
+        ":_ref_cm_no_blas": REF_SRCS,
+        ":_ref_cm_blas": REF_SRCS + BLAS_SRCS + [
+            "kernel/generic/kernel_saxpy_lib.c",
+            "kernel/generic/kernel_sdot_lib.c",
+        ],
+    }),
+    hdrs = glob(["include/*.h"]) + [":blasfeo_target_h"],
+    conlyopts = select({
+        "@rules_cc//cc/compiler:msvc-cl": [],
+        "//conditions:default": ["-std=c99"],
+    }),
+    copts = select({
+        "@rules_cc//cc/compiler:msvc-cl": [],
+        "//conditions:default": [
+            "-Wno-comment",
+            "-Wno-misleading-indentation",
+            "-Wno-parentheses",
+            "-Wno-return-type",
+            "-Wno-unused-but-set-variable",
+            "-Wno-unused-function",
+            "-Wno-unused-label",
+            "-Wno-unused-variable",
+        ],
+    }) + select(
+        {":effective_target_" + t.lower(): TARGETS[t].copts for t in _NON_GENERIC_TARGETS} |
+        {"//conditions:default": []},
+    ),
+    implementation_deps = [":_k_max_stack_defines"],
+    includes = ["include"],
+    linkopts = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": ["-lm"],
+    }),
+    local_defines = [
+        "DP_ROUTINES",
+        "SP_ROUTINES",
+        "USE_C99_MATH",
+        "EXTERNAL_BLAS_NONE",
+        "MACRO_LEVEL=1",
+    ] + select({
+        "@platforms//os:linux": ["OS_LINUX"],
+        "@platforms//os:macos": ["OS_MAC"],
+        "@platforms//os:windows": ["OS_WINDOWS"],
+        "//conditions:default": ["OS_LINUX"],
+    }) + select({
+        ":la_high_performance": ["LA_HIGH_PERFORMANCE"],
+        ":la_reference": ["LA_REFERENCE"],
+    }) + select({
+        ":mf_panelmaj": ["MF_PANELMAJ"],
+        ":mf_colmaj": ["MF_COLMAJ"],
+    }) + select({
+        ":_hp_pm": ["BLASFEO_REF_API"],
+        "//conditions:default": [],
+    }) + select({
+        ":blas_api_enabled": ["BLAS_API"],
+        "//conditions:default": [],
+    }) + select({
+        ":fortran_blas_api_enabled": ["FORTRAN_BLAS_API"],
+        "//conditions:default": [],
+    }) + select({
+        ":ext_dep_enabled": ["EXT_DEP"],
+        "//conditions:default": [],
+    }) + select({
+        ":ext_dep_malloc_enabled": ["EXT_DEP_MALLOC"],
+        "//conditions:default": [],
+    }) + select({
+        ":_runtime_checks_enabled": ["DIM_CHECK"],
+        "//conditions:default": [],
+    }) + select(
+        {
+            ":effective_target_" + t.lower(): [
+                "TARGET_" + t,
+                "TARGET_" + TARGETS[t].target2,
+            ]
+            for t in _NON_GENERIC_TARGETS
+        } | {
+            "//conditions:default": [
+                "TARGET_GENERIC",
+                "TARGET_PHANTOM",
+            ],
+        },
+    ),
+    target_compatible_with = select({
+        ":_isa_x64": ["@platforms//cpu:x86_64"],
+        ":_isa_armv8a": ["@platforms//cpu:aarch64"],
+        ":_isa_armv7a": ["@platforms//cpu:armv7"],
+        "//conditions:default": [],
+    }) + select({
+        ":_msvc_non_generic": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    textual_hdrs = TEXTUAL_HDRS,
+    visibility = ["//visibility:public"],
+)
