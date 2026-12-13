@@ -1,0 +1,170 @@
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license_kind.bzl", "license_kind")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+license_kind(
+    name = "public_domain",
+    full_name = "Public Domain",
+    identifier = "LicenseRef-scancode-public-domain",
+)
+
+license(
+    name = "base64_license",
+    kind = "@package_metadata//licenses/spdx:ISC",
+    text = "LICENSE.base64",
+)
+
+# base64.c adapts BIND's base64 routines and states no upstream version.
+package_metadata(
+    name = "base64_metadata",
+    attributes = [":base64_license"],
+    purl = "pkg:generic/bind",
+)
+
+filegroup(
+    name = "base64_sources",
+    srcs = ["base64.c"],
+    applicable_licenses = [
+        ":base64_metadata",
+        "//:package_metadata",
+    ],
+)
+
+license(
+    name = "getopt_license",
+    kind = ":public_domain",
+    text = "LICENSE.getopt",
+)
+
+# getopt.c adapts AT&T's public-domain getopt(3) and states no upstream version.
+package_metadata(
+    name = "getopt_metadata",
+    attributes = [":getopt_license"],
+    purl = "pkg:generic/getopt",
+)
+
+filegroup(
+    name = "getopt_sources",
+    srcs = ["getopt.c"],
+    applicable_licenses = [
+        ":getopt_metadata",
+        "//:package_metadata",
+    ],
+)
+
+license(
+    name = "md5_license",
+    kind = ":public_domain",
+    text = "LICENSE.md5",
+)
+
+# md5.c adapts Colin Plumb's MD5 and states no upstream version.
+package_metadata(
+    name = "md5_metadata",
+    attributes = [":md5_license"],
+    purl = "pkg:generic/md5",
+)
+
+filegroup(
+    name = "md5_sources",
+    srcs = ["md5.c"],
+    applicable_licenses = [
+        ":md5_metadata",
+        "//:package_metadata",
+    ],
+)
+
+license(
+    name = "sha1_license",
+    kind = ":public_domain",
+    text = "LICENSE.sha1",
+)
+
+# sha1.c and lutil_sha1.h adapt OpenBSD's copy of Steve Reid's SHA-1.
+package_metadata(
+    name = "sha1_metadata",
+    attributes = [":sha1_license"],
+    # The commit that made sha1.c revision 1.9, the revision sha1.c's header names.
+    purl = "pkg:github/openbsd/src@fdf5b8aca65e4f9910708a795dbefa4b84544c5f#lib/libc/hash/sha1.c",
+    visibility = ["//include:__pkg__"],
+)
+
+license(
+    name = "sha1hl_license",
+    kind = "@package_metadata//licenses/spdx:Beerware",
+    text = "LICENSE.sha1hl",
+)
+
+# sha1.c appends OpenBSD's sha1hl.c.
+package_metadata(
+    name = "sha1hl_metadata",
+    attributes = [":sha1hl_license"],
+    # The commit that made sha1hl.c revision 1.1, the revision sha1.c names.
+    purl = "pkg:github/openbsd/src@b3d2e8a024c6c475b750ea76f72e3de8c3e5cc1b#lib/libc/hash/sha1hl.c",
+)
+
+filegroup(
+    name = "sha1_sources",
+    srcs = ["sha1.c"],
+    applicable_licenses = [
+        ":sha1_metadata",
+        ":sha1hl_metadata",
+        "//:package_metadata",
+    ],
+)
+
+cc_library(
+    name = "lutil",
+    srcs = [
+        # Makefile.in's OBJS, in its order. build/lib-static.mk also archives mkversion's version.o,
+        # which is left out: its two symbols are static, so no link extracts it from liblutil.a.
+        ":base64_sources",
+        "entropy.c",
+        "sasl.c",
+        "signal.c",
+        "hash.c",
+        "passfile.c",
+        ":md5_sources",
+        "passwd.c",
+        ":sha1_sources",
+        "getpass.c",
+        "lockf.c",
+        "utils.c",
+        "uuid.c",
+        "sockpair.c",
+        "meter.c",
+        # @LIBOBJS@: AC_REPLACE_FUNCS adds getopt.o and getpeereid.o where the function is
+        # missing. Each file is guarded whole by its HAVE_ macro, so where portable.h defines it the
+        # object is empty.
+        ":getopt_sources",
+        "getpeereid.c",
+    ] + select({
+        # $(@PLAT@_OBJS). NT_OBJS's slapdmsg.res, slapd's event log message table, is left out:
+        # the object windres makes of it defines no external symbol, so no link extracts it from
+        # liblutil.a.
+        "@platforms//os:windows": [
+            "ntservice.c",
+            "slapdmsg.h",
+        ],
+        "//conditions:default": ["detach.c"],
+    }),
+    implementation_deps = [
+        "//include:internal_hdrs",
+        "//include:sha1_headers",
+    ],
+    # configure's CLIENT_LIBS: uuid.c calls UuidCreate, UuidToString and RpcStringFree on Windows.
+    linkopts = select({
+        "@rules_cc//cc/compiler:clang-cl": ["rpcrt4.lib"],
+        "@rules_cc//cc/compiler:msvc-cl": ["rpcrt4.lib"],
+        "//:mingw": ["-lrpcrt4"],
+        "//conditions:default": [],
+    }),
+    # Makefile.in builds liblutil.a only.
+    linkstatic = True,
+    visibility = [
+        "//clients/tools:__pkg__",
+        "//libraries/libldap:__pkg__",
+    ],
+    deps = ["//libraries/liblber:lber"],
+)
