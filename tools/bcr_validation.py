@@ -46,7 +46,7 @@ import zstandard
 from difflib import unified_diff
 from enum import Enum
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import attestations as attestations_lib
 import slsa
@@ -202,6 +202,22 @@ def is_ref_in_original_repo(repo_path, reference) -> bool:
     return not data.get("isSpoofed")
 
 
+def check_https_repo_url(source_repository, source_url):
+    repo = urlsplit(source_repository)
+    parts = urlsplit(source_url)
+    if parts.scheme != repo.scheme or parts.netloc != repo.netloc:
+        return False
+    expected_path = (repo.path or "/").rstrip("/") + "/"
+    if not parts.path.startswith(expected_path):
+        return False
+    suffix = parts.path[len(expected_path) :]
+    # Reject percent-encoding, backslashes, semicolon parameters, and dot-segments in the URL
+    # suffix so servers or proxies cannot traverse outside the repository path prefix.
+    if any(c in suffix for c in ("%", "\\", ";")):
+        return False
+    return all(seg not in (".", "..") for seg in suffix.split("/"))
+
+
 def check_github_url(repo_path, source_url):
     if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repo_path) or repo_path.lower().endswith(".git"):
         return False
@@ -341,15 +357,7 @@ class BcrValidator:
                     and hostname != "githubusercontent.com"
                     and not hostname.endswith((".github.com", ".githubusercontent.com"))
                 ):
-                    parts = urlparse(source_url)
-                    expected_path = repo.path
-                    if not expected_path.endswith("/"):
-                        expected_path += "/"
-                    matched = (
-                        parts.scheme == repo.scheme
-                        and parts.netloc == repo.netloc
-                        and os.path.abspath(parts.path).startswith(expected_path)
-                    )
+                    matched = check_https_repo_url(source_repository, source_url)
         if not matched:
             self.report(
                 BcrValidationResult.FAILED,
@@ -542,7 +550,7 @@ class BcrValidator:
                                 return [v.value for v in k.value.elts if isinstance(v, ast.Constant)]
                     return default
 
-    def verify_module_dot_bazel(self, module_name, version, check_compatibility_level=True):
+    def verify_module_dot_bazel(self, module_name, version):
         source = self.registry.get_source(module_name, version)
         if source.get("type", "archive") != "archive":
             raise BcrValidationException('Module source "type" must be "archive" (the default)')
@@ -648,53 +656,6 @@ class BcrValidator:
                 BcrValidationResult.FAILED,
                 "Checked in MODULE.bazel version does not match the version of the module directory added.",
             )
-
-        # Check the compatibility_level in MODULE.bazel is monotonically increasing. Also cautiously fail if
-        # it doesn't match the previous version's compatibility_level. Both checks are skippable.
-        if check_compatibility_level:
-            versions = self.registry.get_metadata(module_name)["versions"]
-            versions.sort(key=Version)
-            index = versions.index(version)
-            current_compatibility_level = BcrValidator.extract_attribute_from_module(
-                bcr_module_dot_bazel, "compatibility_level", 0
-            )
-            if index < len(versions) - 1:
-                next_version = versions[index + 1]
-                next_module_dot_bazel = self.registry.get_module_dot_bazel_path(module_name, next_version)
-                next_compatibility_level = BcrValidator.extract_attribute_from_module(
-                    next_module_dot_bazel, "compatibility_level", 0
-                )
-                if current_compatibility_level > next_compatibility_level:
-                    self.report(
-                        BcrValidationResult.FAILED,
-                        f"The new module version {version} has a higher compatibility level than the next version {next_version} ({current_compatibility_level} > {next_compatibility_level}).\n"
-                        + "If this is intentional, please comment on your PR `@bazel-io skip_check compatibility_level`\n"
-                        + "Learn more about when to increase the compatibility level at https://bazel.build/external/faq#incrementing-compatibility-level",
-                    )
-            if index > 0:
-                # Find the most recent non-yanked version before the current one
-                metadata = self.registry.get_metadata(module_name)
-                yanked_versions = metadata.get("yanked_versions", {})
-                previous_version = None
-
-                for i in range(index - 1, -1, -1):
-                    candidate_version = versions[i]
-                    if candidate_version not in yanked_versions:
-                        previous_version = candidate_version
-                        break
-
-                if previous_version is not None:
-                    previous_module_dot_bazel = self.registry.get_module_dot_bazel_path(module_name, previous_version)
-                    previous_compatibility_level = BcrValidator.extract_attribute_from_module(
-                        previous_module_dot_bazel, "compatibility_level", 0
-                    )
-                    if current_compatibility_level != previous_compatibility_level:
-                        self.report(
-                            BcrValidationResult.FAILED,
-                            f"The compatibility_level in the new module version ({current_compatibility_level}) doesn't match the previous version ({previous_compatibility_level}).\n"
-                            + "If this is intentional, please comment on your PR `@bazel-io skip_check compatibility_level`\n"
-                            + "Learn more about when to increase the compatibility level at https://bazel.build/external/faq#incrementing-compatibility-level",
-                        )
 
         # Check that bazel_compatability is sufficient when using "overlay"
         if "overlay" in source:
@@ -827,7 +788,7 @@ class BcrValidator:
             self.verify_presubmit_yml_change(module_name, version)
         if "presubmit_task" not in skipped_validations:
             self.validate_presubmit_tasks(module_name, version)
-        self.verify_module_dot_bazel(module_name, version, "compatibility_level" not in skipped_validations)
+        self.verify_module_dot_bazel(module_name, version)
         if "attestations" not in skipped_validations:
             self.verify_attestations(module_name, version)
 
