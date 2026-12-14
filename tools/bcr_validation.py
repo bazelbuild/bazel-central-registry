@@ -132,15 +132,58 @@ def parse_module_versions(registry, check_all, inputs):
     return result
 
 
+_GIT_REPO_ENV_VARS = frozenset(
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+        "GIT_PREFIX",
+    }
+)
+
+
 def apply_patch(work_dir, patch_strip, patch_file):
-    # Requires patch to be installed
-    subprocess.run(
-        ["patch", "--strip", str(patch_strip), "--force", "--fuzz", "0", "--ignore-whitespace", "--input", patch_file],
-        shell=False,
-        check=True,
-        env=os.environ,
-        cwd=work_dir,
+    patch_path = Path(patch_file).resolve()
+    if not patch_path.read_bytes().strip():
+        return
+    # Requires git to be installed
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_REPO_ENV_VARS}
+    env.update(
+        {
+            "GIT_CEILING_DIRECTORIES": str(Path(work_dir).resolve().parent),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+        }
     )
+    with tempfile.TemporaryDirectory() as git_dir:
+        subprocess.run(
+            ["git", "init", "--bare", "-q", "--template=", git_dir],
+            shell=False,
+            check=True,
+            env=env,
+            cwd=git_dir,
+        )
+        env["GIT_DIR"] = git_dir
+        subprocess.run(
+            [
+                "git",
+                "apply",
+                f"-p{patch_strip}",
+                "--ignore-whitespace",
+                "--whitespace=nowarn",
+                "--unidiff-zero",
+                "--",
+                str(patch_path),
+            ],
+            shell=False,
+            check=True,
+            env=env,
+            cwd=work_dir,
+        )
 
 
 def extract_reference(repo_path, path):
