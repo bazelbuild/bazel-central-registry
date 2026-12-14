@@ -18,6 +18,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from registry import RegistryClient
@@ -25,6 +26,7 @@ from tools.bcr_validation import (
     BcrValidationException,
     BcrValidationResult,
     BcrValidator,
+    apply_patch,
     is_ref_in_original_repo,
 )
 
@@ -398,6 +400,183 @@ class TestBcrValidation(unittest.TestCase):
                 self._verify_source_repo([repo], url),
                 f"Expected traversal URL to be rejected: {url}",
             )
+
+    def test_apply_patch_valid_rename_zero_context_and_empty(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            root = Path(tmp_dir)
+            work_dir = root / "work"
+            work_dir.mkdir()
+            (work_dir / "a.txt").write_text("line1\nline2\nline3\n", encoding="utf-8")
+
+            cases = [
+                (
+                    1,
+                    textwrap.dedent("""\
+                        diff --git a/a.txt b/a.txt
+                        --- a/a.txt
+                        +++ b/a.txt
+                        @@ -1,3 +1,3 @@
+                         line1
+                        -line2
+                        +line2_updated
+                         line3
+                    """),
+                ),
+                (
+                    1,
+                    textwrap.dedent("""\
+                        diff --git a/a.txt b/a.txt
+                        --- a/a.txt
+                        +++ b/a.txt
+                        @@ -2,0 +3 @@
+                        +inserted
+                    """),
+                ),
+                (
+                    1,
+                    textwrap.dedent("""\
+                        diff --git a/a.txt b/b.txt
+                        similarity index 100%
+                        rename from a.txt
+                        rename to b.txt
+                    """),
+                ),
+            ]
+            for idx, (strip, content) in enumerate(cases):
+                patch_file = root / f"valid_{idx}.patch"
+                patch_file.write_text(content, encoding="utf-8")
+                apply_patch(work_dir, strip, str(patch_file))
+
+            self.assertFalse((work_dir / "a.txt").exists())
+            self.assertEqual(
+                "line1\nline2_updated\ninserted\nline3\n",
+                (work_dir / "b.txt").read_text(encoding="utf-8"),
+            )
+
+            for idx, content in enumerate(("", "  \n\t\n")):
+                empty_patch = root / f"empty_{idx}.patch"
+                empty_patch.write_text(content, encoding="utf-8")
+                with patch("tools.bcr_validation.subprocess.run") as mock_run:
+                    apply_patch(work_dir, 1, str(empty_patch))
+                mock_run.assert_not_called()
+
+    def test_apply_patch_rejects_unsafe_paths_and_ed_scripts(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            root = Path(tmp_dir).resolve()
+            work_dir = root / "work"
+            patch_dir = root / "patches"
+            outside_dir = root / "outside"
+            work_dir.mkdir()
+            patch_dir.mkdir()
+            outside_dir.mkdir()
+            (work_dir / "a.txt").write_text("orig\n", encoding="utf-8")
+
+            cases = [
+                (
+                    "dotdot_p0",
+                    0,
+                    textwrap.dedent("""\
+                        --- /dev/null
+                        +++ ../outside.txt
+                        @@ -0,0 +1 @@
+                        +x
+                    """),
+                ),
+                (
+                    "dotdot_p1",
+                    1,
+                    textwrap.dedent("""\
+                        --- /dev/null
+                        +++ b/../outside.txt
+                        @@ -0,0 +1 @@
+                        +x
+                    """),
+                ),
+                (
+                    "abs_p0",
+                    0,
+                    textwrap.dedent(f"""\
+                        --- /dev/null
+                        +++ {outside_dir / "abs.txt"}
+                        @@ -0,0 +1 @@
+                        +x
+                    """),
+                ),
+                (
+                    "rename_to_dotdot",
+                    1,
+                    textwrap.dedent("""\
+                        diff --git a/a.txt b/ok.txt
+                        similarity index 100%
+                        rename from a.txt
+                        rename to ../outside.txt
+                    """),
+                ),
+                (
+                    "ed_script",
+                    0,
+                    textwrap.dedent("""\
+                        1a
+                        written
+                        .
+                        w
+                    """),
+                ),
+                (
+                    "ed_script_after_index",
+                    0,
+                    textwrap.dedent("""\
+                        Index: a.txt
+                        1a
+                        written
+                        .
+                        w
+                    """),
+                ),
+            ]
+            for name, strip, content in cases:
+                patch_file = patch_dir / f"{name}.patch"
+                patch_file.write_text(content, encoding="utf-8")
+                with self.subTest(name=name):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        apply_patch(work_dir, strip, str(patch_file))
+
+            self.assertEqual([], list(outside_dir.iterdir()))
+            self.assertEqual({"work", "patches", "outside"}, {p.name for p in root.iterdir()})
+            self.assertEqual("orig\n", (work_dir / "a.txt").read_text(encoding="utf-8"))
+
+    def test_apply_patch_isolated_from_enclosing_git_repo(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            root = Path(tmp_dir).resolve()
+            self._init_git_repo_on_main(root)
+            work_dir = root / "work"
+            work_dir.mkdir()
+            (work_dir / "a.txt").write_text("old\n", encoding="utf-8")
+
+            patch_file = root / "edit.patch"
+            patch_file.write_text(
+                textwrap.dedent("""\
+                    diff --git a/a.txt b/a.txt
+                    --- a/a.txt
+                    +++ b/a.txt
+                    @@ -1 +1 @@
+                    -old
+                    +new
+                """),
+                encoding="utf-8",
+            )
+
+            with patch.dict(
+                os.environ,
+                {"GIT_DIR": str(root / ".git"), "GIT_WORK_TREE": str(root)},
+            ):
+                apply_patch(work_dir, 1, str(patch_file))
+
+            self.assertEqual("new\n", (work_dir / "a.txt").read_text(encoding="utf-8"))
+            self.assertFalse((root / "a.txt").exists())
+            self.assertEqual(b"", self._run_git(root, "diff").stdout)
+            self.assertEqual(b"", self._run_git(root, "diff", "--cached").stdout)
+            self.assertEqual(b"README.md\n", self._run_git(root, "ls-files").stdout)
 
 
 if __name__ == "__main__":
