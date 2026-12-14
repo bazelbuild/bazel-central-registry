@@ -159,22 +159,31 @@ def apply_patch(work_dir, patch_strip, patch_file):
             "GIT_CONFIG_GLOBAL": os.devnull,
         }
     )
-    subprocess.run(
-        [
-            "git",
-            "apply",
-            f"-p{patch_strip}",
-            "--ignore-whitespace",
-            "--whitespace=nowarn",
-            "--unidiff-zero",
-            "--",
-            str(patch_path),
-        ],
-        shell=False,
-        check=True,
-        env=env,
-        cwd=work_dir,
-    )
+    with tempfile.TemporaryDirectory() as git_dir:
+        subprocess.run(
+            ["git", "init", "--bare", "-q", "--template=", git_dir],
+            shell=False,
+            check=True,
+            env=env,
+            cwd=git_dir,
+        )
+        env["GIT_DIR"] = git_dir
+        subprocess.run(
+            [
+                "git",
+                "apply",
+                f"-p{patch_strip}",
+                "--ignore-whitespace",
+                "--whitespace=nowarn",
+                "--unidiff-zero",
+                "--",
+                str(patch_path),
+            ],
+            shell=False,
+            check=True,
+            env=env,
+            cwd=work_dir,
+        )
 
 
 def extract_reference(repo_path, path):

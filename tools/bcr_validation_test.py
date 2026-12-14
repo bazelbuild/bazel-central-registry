@@ -578,6 +578,67 @@ class TestBcrValidation(unittest.TestCase):
             self.assertEqual(b"", self._run_git(root, "diff", "--cached").stdout)
             self.assertEqual(b"README.md\n", self._run_git(root, "ls-files").stdout)
 
+    def test_apply_patch_ignores_git_dir_in_work_dir(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            root = Path(tmp_dir).resolve()
+            work_dir = root / "work"
+            sub_dir = work_dir / "sub"
+            sub_dir.mkdir(parents=True)
+            marker = root / "filter_ran.txt"
+            filter_script = root / "filter.py"
+            filter_script.write_text(
+                textwrap.dedent(f"""\
+                    import pathlib, sys
+                    pathlib.Path({str(marker)!r}).write_text("ran", encoding="utf-8")
+                    sys.stdout.buffer.write(sys.stdin.buffer.read())
+                """),
+                encoding="utf-8",
+            )
+            filter_cmd = f'"{Path(sys.executable).as_posix()}" "{filter_script.as_posix()}"'
+
+            self._run_git(work_dir, "init")
+            self._run_git(work_dir, "config", "filter.test.clean", filter_cmd)
+            self._run_git(work_dir, "config", "filter.test.smudge", filter_cmd)
+            self._run_git(work_dir, "config", "core.fsmonitor", filter_cmd)
+            (work_dir / ".gitattributes").write_text("* filter=test\n", encoding="utf-8")
+            (work_dir / "a.txt").write_text("old\n", encoding="utf-8")
+            (sub_dir / "b.txt").write_text("old\n", encoding="utf-8")
+
+            patches = [
+                textwrap.dedent("""\
+                    diff --git a/a.txt b/a.txt
+                    --- a/a.txt
+                    +++ b/a.txt
+                    @@ -1 +1 @@
+                    -old
+                    +new
+                """),
+                textwrap.dedent("""\
+                    diff --git a/sub/.gitattributes b/sub/.gitattributes
+                    new file mode 100644
+                    --- /dev/null
+                    +++ b/sub/.gitattributes
+                    @@ -0,0 +1 @@
+                    +* filter=test
+                """),
+                textwrap.dedent("""\
+                    diff --git a/sub/b.txt b/sub/b.txt
+                    --- a/sub/b.txt
+                    +++ b/sub/b.txt
+                    @@ -1 +1 @@
+                    -old
+                    +new
+                """),
+            ]
+            for idx, content in enumerate(patches):
+                patch_file = root / f"p_{idx}.patch"
+                patch_file.write_text(content, encoding="utf-8")
+                apply_patch(work_dir, 1, str(patch_file))
+
+            self.assertFalse(marker.exists())
+            self.assertEqual("new\n", (work_dir / "a.txt").read_text(encoding="utf-8"))
+            self.assertEqual("new\n", (sub_dir / "b.txt").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
