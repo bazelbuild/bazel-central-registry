@@ -17,18 +17,39 @@ and a Bazel symlink action exposes the sequential MPI header as `mumps_mpi.h`.
 The sequential implementation still uses MPI symbol names, so this target must
 not be linked with a separate MPI implementation in the same binary.
 
-## Dependencies and toolchains
+## Register a Fortran toolchain
+
+MUMPS uses the `gcc_toolchain` Fortran toolchain type to compile its sources
+and select the matching static runtime. Register a compatible toolchain from
+the consumer's root `MODULE.bazel`. For example, on Linux x86_64:
+
+```starlark
+bazel_dep(name = "mumps", version = "5.9.2")
+bazel_dep(name = "gcc_toolchain", version = "0.13.0")
+
+gcc_toolchains = use_extension("@gcc_toolchain//toolchain:module_extensions.bzl", "gcc_toolchains")
+gcc_toolchains.toolchain(
+    name = "mumps_gcc_x86_64",
+    enable_fortran = True,
+    gcc_version = "16.2.0",
+    target_arch = "x86_64",
+)
+use_repo(gcc_toolchains, "mumps_gcc_x86_64")
+register_toolchains("@mumps_gcc_x86_64//:fortran_toolchain")
+```
+
+MUMPS does not register toolchains in downstream builds. If the root module
+already registers a compatible Fortran toolchain, reuse it. For Linux aarch64,
+declare a toolchain with `target_arch = "aarch64"` and use a matching C/C++
+target toolchain. These GCC Fortran toolchains execute on Linux x86_64 and use
+a glibc 2.26 target sysroot. Musl is outside this configuration.
+
+## Build dependencies
 
 - PORD is included in the upstream archive and enabled for ordering. Its license
   information is in upstream `PORD/README`.
 - `openblas@0.3.29.bcr.1` supplies source-built BLAS and LAPACK. That existing
   module invokes `python3` from `PATH` for wrapper generation.
-- `gcc_toolchain@0.13.0` supplies the pinned GCC 16.2.0 Fortran compiler and
-  runtime. The module registers only its Fortran toolchains, leaving C/C++
-  toolchain selection to the consumer. The Fortran pin is independent of the
-  GCC C/C++ version flag. The default execution platform is Linux
-  x86_64, with Linux x86_64 and aarch64 target toolchains using a glibc 2.26
-  sysroot. Musl is not covered by this configuration.
 - `fortran.bzl` passes the selected toolchain's `libgfortran.a` and, when
   present, `libquadmath.a` to downstream C/C++ links. It does not search the host
   filesystem for these libraries. A replacement Fortran toolchain must implement
@@ -37,8 +58,8 @@ not be linked with a separate MPI implementation in the same binary.
 The MUMPS license is in upstream `LICENSE` and `doc/CeCILL-C_V1-en.txt`; the
 public targets export these files.
 
-`bcr_test` solves a small symmetric indefinite system through the double
-precision C API.
+`bcr_test` exercises the root-module toolchain setup and solves a small symmetric
+indefinite system through the double precision C API.
 
 ## Maintaining the overlay
 

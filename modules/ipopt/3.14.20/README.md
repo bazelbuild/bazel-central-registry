@@ -14,6 +14,11 @@ Add `@ipopt` to the `deps` of a C/C++ target. The target supplies headers and
 transitive link inputs through `CcInfo`; it does not use `pkg-config` or search
 for installed Ipopt libraries.
 
+The root module must register a compatible Fortran toolchain for Ipopt's MUMPS
+backend. Follow the [MUMPS toolchain setup](../../mumps/5.9.2/README.md#register-a-fortran-toolchain)
+using `bazel_dep(name = "ipopt", version = "3.14.20")` in place of the direct
+MUMPS dependency, or reuse a compatible Fortran toolchain the root already registers.
+
 ## Build configuration
 
 - MUMPS 5.9.2 is the enabled numerical solver backend. The companion MUMPS
@@ -23,9 +28,9 @@ for installed Ipopt libraries.
   solver backends are not included. Runtime loading of optional solvers is
   disabled.
 - Linux with glibc on x86_64 and aarch64 is the supported target configuration.
-  The default Fortran toolchains execute on Linux x86_64 only. An aarch64 build
-  therefore needs an x86_64 execution platform and a C/C++ toolchain targeting
-  aarch64. Musl is not covered by this configuration.
+  The documented GCC Fortran toolchains execute on Linux x86_64 only. An
+  aarch64 build therefore needs an x86_64 execution platform and a C/C++
+  toolchain targeting aarch64. Musl is not covered by this configuration.
 - The MUMPS sequential MPI stubs must not be combined with a separate MPI
   implementation in the same binary.
 - The existing OpenBLAS BCR entry invokes `python3` from `PATH` to generate C
