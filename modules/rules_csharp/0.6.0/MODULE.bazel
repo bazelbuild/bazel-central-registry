@@ -1,0 +1,65 @@
+module(
+    name = "rules_csharp",
+    version = "0.6.0",
+    bazel_compatibility = [">=7.2.0"],
+)
+
+bazel_dep(name = "bazel_skylib", version = "1.8.2")
+bazel_dep(name = "platforms", version = "1.0.0")
+bazel_dep(name = "stardoc", version = "0.7.2", dev_dependency = True)
+bazel_dep(name = "apple_support", version = "2.5.2", dev_dependency = True)
+bazel_dep(name = "rules_cc", version = "0.2.17", dev_dependency = True)
+
+csharp = use_extension("//csharp:extensions.bzl", "csharp")
+use_repo(csharp, "csharp_coverlet", "dotnet_toolchains")
+
+# This repo's own tests also cover net11.0, so its unset targets build on the newest one.
+# The sync roundtrip test runs a real dotnet restore with the 10.0.115 SDK.
+csharp_dev = use_extension("//csharp:extensions.bzl", "csharp", dev_dependency = True)
+csharp_dev.toolchain(dotnet_versions = ["8.0.428", "9.0.321", "10.0.115", "11.0.100"])
+use_repo(
+    csharp_dev,
+    "dotnet_sdk_10_0_115_darwin_arm64",
+    "dotnet_sdk_10_0_115_darwin_x86_64",
+    "dotnet_sdk_10_0_115_linux_arm64",
+    "dotnet_sdk_10_0_115_linux_x86_64",
+    "dotnet_sdk_10_0_115_windows_x86_64",
+)
+
+register_toolchains("@dotnet_toolchains//:all")
+
+nuget = use_extension("//csharp:extensions.bzl", "nuget", dev_dependency = True)
+nuget.from_lock(
+    packages_lock_json = "//tests/integration:packages.lock.json",
+    directory_packages_props = "//tests/integration:Directory.Packages.props",
+)
+nuget.from_lock(
+    name = "pinned_nuget",
+    packages_lock_json = "//tests/integration/second_hub:packages.lock.json",
+)
+nuget.from_lock(
+    name = "mstest4_nuget",
+    packages_lock_json = "//tests/integration/mstest4:packages.lock.json",
+)
+use_repo(nuget, "mstest4_nuget", "nuget", "pinned_nuget")
+
+# Test-only modules: runfiles_lib reads a file from runfiles_data by its repo_name.
+bazel_dep(name = "runfiles_lib", dev_dependency = True)
+local_path_override(
+    module_name = "runfiles_lib",
+    path = "tests/runfiles_modules/lib",
+)
+
+local_path_override(
+    module_name = "runfiles_data",
+    path = "tests/runfiles_modules/data",
+)
+
+# Tests defined in a repository other than the main one, so their runfiles live under that repository.
+local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "local_repository")
+
+local_repository(
+    name = "external_tests",
+    path = "tests/external_repo",
+    dev_dependency = True,
+)
