@@ -1,0 +1,69 @@
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:MIT",
+    text = "License",
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = purl.bazel(
+        module_name(),
+        module_version(),
+    ),
+    visibility = ["//visibility:public"],
+)
+
+_VERSION = module_version().split(".bcr.")[0]
+
+alias(
+    name = "libyaml",
+    actual = ":yaml",
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "yaml",
+    srcs = [
+        # src/Makefile.am's libyaml_la_SOURCES, in its order, but yaml_private.h: do not sort.
+        "src/api.c",
+        "src/reader.c",
+        "src/scanner.c",
+        "src/parser.c",
+        "src/loader.c",
+        "src/writer.c",
+        "src/emitter.c",
+        "src/dumper.c",
+    ],
+    hdrs = ["include/yaml.h"],
+    # Without it, yaml.h declares the whole API __declspec(dllimport) under MSVC and clang-cl, and
+    # neither this library nor a dependent's call compiles or links against a static library.
+    # Public, as CMake makes it for its static library. MinGW and other platforms ignore it.
+    defines = ["YAML_DECLARE_STATIC"],
+    implementation_deps = [":internal_hdrs"],
+    # The sources read nothing else from configure.
+    local_defines = [
+        "YAML_VERSION_MAJOR=" + _VERSION.split(".")[0],
+        "YAML_VERSION_MINOR=" + _VERSION.split(".")[1],
+        "YAML_VERSION_PATCH=" + _VERSION.split(".")[2],
+        'YAML_VERSION_STRING=\\"%s\\"' % _VERSION,
+    ] + select({
+        # yaml.h calls no CRT function that MSVC deprecates, so dependents don't need this.
+        "@rules_cc//cc/compiler:clang-cl": ["_CRT_SECURE_NO_WARNINGS"],
+        "@rules_cc//cc/compiler:msvc-cl": ["_CRT_SECURE_NO_WARNINGS"],
+        "//conditions:default": [],
+    }),
+    strip_include_prefix = "include",
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "internal_hdrs",
+    hdrs = ["src/yaml_private.h"],
+    visibility = ["//tests:__pkg__"],
+)
