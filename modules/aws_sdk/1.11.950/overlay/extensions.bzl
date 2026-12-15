@@ -106,6 +106,10 @@ def _aws_sdk_repository_impl(ctx):
     # 1. Extract the SDK core and hand-written libraries.
     _extract_sdk(ctx, includes = _BUNDLED_INCLUDES, strip_components = 1)
 
+    # CreateHttpClient() dereferences the HttpClient, which only the curl and
+    # CRT client headers declare; NO_HTTP_CLIENT builds need the include.
+    ctx.patch(ctx.attr.core_patch, strip = 1)
+
     # 2. Download aws-crt-cpp
     ctx.download_and_extract(
         url = "https://github.com/awslabs/aws-crt-cpp/archive/refs/tags/v0.44.4.tar.gz",
@@ -216,6 +220,7 @@ aws_sdk_repository = repository_rule(
     implementation = _aws_sdk_repository_impl,
     attrs = {
         "bundled_build": attr.label(),
+        "core_patch": attr.label(),
         "compiler_select": attr.label(),
         "components": attr.label(),
     },
@@ -225,6 +230,7 @@ def _aws_sdk_deps_impl(ctx):
     aws_sdk_repository(
         name = "aws_sdk_bundled",
         bundled_build = Label("//:bundled.BUILD"),
+        core_patch = Label("//:patches/http_client_factory_include.patch"),
         compiler_select = Label("//:compiler_select.bzl"),
         components = Label("//:components.bzl"),
     )
