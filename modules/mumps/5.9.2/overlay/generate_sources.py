@@ -15,6 +15,28 @@ def make_variable(text, name):
     return match.group(1).split()
 
 
+def transitive_module_dependencies(direct_dependencies):
+    resolved = {}
+    stack = []
+
+    def visit(source):
+        if source in resolved:
+            return resolved[source]
+        if source in stack:
+            cycle = stack[stack.index(source) :] + [source]
+            raise ValueError("cycle in MUMPS Fortran module dependencies: " + " -> ".join(cycle))
+
+        stack.append(source)
+        dependencies = set(direct_dependencies[source])
+        for dependency in direct_dependencies[source]:
+            dependencies.update(visit(dependency))
+        stack.pop()
+        resolved[source] = dependencies
+        return dependencies
+
+    return {source: sorted(visit(source)) for source in direct_dependencies}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("source_root", type=Path)
@@ -63,10 +85,12 @@ def main():
                 raise ValueError(f"duplicate module {module}")
             providers[module] = source
 
-    dependencies = {
+    direct_dependencies = {
         source: sorted({providers[module] for module in uses[source] if module in providers and providers[module] != source})
         for source in fortran_sources
     }
+    # A compiler can also need the modules imported by a module it reads.
+    dependencies = transitive_module_dependencies(direct_dependencies)
     result = {
         "MUMPS_C_SRCS": sorted(c_sources),
         "MUMPS_FORTRAN_SRCS": sorted(fortran_sources),

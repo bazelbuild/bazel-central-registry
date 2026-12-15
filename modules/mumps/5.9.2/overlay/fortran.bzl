@@ -149,32 +149,13 @@ def mumps_fortran_library(name, srcs, includes, modules, module_deps, **kwargs):
       srcs: Paths to the Fortran source files.
       includes: Labels of include files used by the Fortran sources.
       modules: Map from source paths to module names, without the .mod suffix.
-      module_deps: Map from source paths to sources providing directly used modules.
+      module_deps: Map from source paths to sources providing transitively used modules.
       **kwargs: Additional attributes passed to the internal compilation rule.
     """
     basenames = [path.split("/")[-1] for path in srcs]
     if len(basenames) != len(depset(basenames).to_list()):
         fail("MUMPS Fortran source basenames must be unique")
 
-    # A compiler can need the modules imported by an imported module as well.
-    # Include the full transitive closure in each action's sandbox inputs.
-    transitive_deps = {path: list(deps) for path, deps in module_deps.items()}
-    for _ in range(len(srcs)):
-        changed = False
-        for path in srcs:
-            deps = transitive_deps.get(path, [])
-            expanded = depset(deps + [
-                transitive
-                for dep in deps
-                for transitive in transitive_deps.get(dep, [])
-            ]).to_list()
-            if path in expanded:
-                fail("cycle in MUMPS Fortran module dependencies: " + path)
-            if len(expanded) != len(deps):
-                transitive_deps[path] = expanded
-                changed = True
-        if not changed:
-            break
     _mumps_fortran_library(
         name = name,
         srcs = srcs,
@@ -182,7 +163,7 @@ def mumps_fortran_library(name, srcs, includes, modules, module_deps, **kwargs):
         modules = {path.split("/")[-1]: names for path, names in modules.items()},
         module_deps = {
             path.split("/")[-1]: [dep.split("/")[-1] for dep in deps]
-            for path, deps in transitive_deps.items()
+            for path, deps in module_deps.items()
         },
-        **kwargs,
+        **kwargs
     )

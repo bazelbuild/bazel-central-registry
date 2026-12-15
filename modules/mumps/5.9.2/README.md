@@ -64,8 +64,9 @@ indefinite system through the double precision C API.
 ## Maintaining the overlay
 
 `mumps_sources.bzl` is generated from upstream `src/Makefile`,
-`PORD/lib/Makefile`, and the Fortran module declarations and uses. Regenerate it
-after extracting the pinned source archive:
+`PORD/lib/Makefile`, and the Fortran module declarations and uses. The generator
+checks for cycles and records each Fortran source's transitive module dependencies
+for the compile actions. Regenerate it after extracting the pinned source archive:
 
 ```sh
 python3 overlay/generate_sources.py /path/to/MUMPS-source overlay/mumps_sources.bzl
