@@ -1,0 +1,140 @@
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_python//python:py_test.bzl", "py_test")
+
+config_setting(
+    name = "abc_enabled",
+    flag_values = {"@yosys//:enable_abc": "True"},
+)
+
+# Comprehensive C++ test binary for yosys functionality using Google Test
+cc_test(
+    name = "yosys_binary_test",
+    size = "small",
+    srcs = ["yosys_binary_test.cc"],
+    data = ["@yosys"],
+    env = {"YOSYS": "$(rlocationpath @yosys)"} | select({
+        ":abc_enabled": {"YOSYS_HAS_ABC": "1"},
+        "//conditions:default": {},
+    }),
+    deps = [
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@rules_cc//cc/runfiles",
+    ],
+)
+
+# Yosys as a plain tool of a sandboxed action: nothing lists the share
+# directory as an input, so it is only in the runfiles tree of the tool.
+genrule(
+    name = "no_host_paths_netlist",
+    srcs = ["no_host_paths.v"],
+    outs = ["no_host_paths.json"],
+    cmd = " ".join([
+        "$(execpath @yosys) -q -T",
+        "-p 'read_verilog $<'",
+        "-p 'hierarchy -top no_host_paths'",
+        "-p 'proc'",
+        "-p 'techmap -map +/techmap.v'",
+        "-p 'write_json $@'",
+    ]),
+    tools = ["@yosys"],
+)
+
+# The `src` attributes of the cells that `techmap` reads from the share
+# directory must not name where the build ran.
+py_test(
+    name = "no_host_paths_test",
+    size = "small",
+    srcs = ["no_host_paths_test.py"],
+    data = [":no_host_paths_netlist"],
+    env = {"NETLIST": "$(rlocationpath :no_host_paths_netlist)"},
+    deps = ["@rules_python//python/runfiles"],
+)
+
+YS_SCRIPTS = glob(
+    [
+        "opt/*.ys",
+        "proc/*.ys",
+        "various/*.ys",
+        "verilog/*.ys",
+        "techmap/*.ys",
+        "select/*.ys",
+        "rtlil/*.ys",
+    ],
+    exclude = [
+        "various/stat.ys",  # Reads file with relative path that doesnt exit is bazel
+        "various/stat_hierarchy.ys",  # Reads file with relative path that doesnt exit is bazel
+        "various/dynamic_part_select.ys",  # data file missing
+        "select/no_warn_prefixed_arg_memb.ys",  # data file missing
+        "techmap/xaiger2-5169.ys",  # reads ../../tests/liberty/dff.lib, outside the test dir
+        # Reads ../sim/dff.v. Each py_test's data globs only its own
+        # directory, so a file one level up is absent from the
+        # runfiles and the test fails everywhere under Bazel.
+        "techmap/dfflibmap_wide.ys",  # data file outside the test dir
+    ],
+)
+
+# Scripts that need an optional feature of @yosys: abc for the yosys-abc
+# binary, tcl, or zlib for gzip files and the sim command.
+YS_SCRIPTS_NEEDING_FEATURES = [
+    "opt/opt_lut.ys",  # abc
+    "techmap/abc9-nonbox-loop-with-box.ys",  # abc
+    "techmap/abc9.ys",  # abc
+    "techmap/abc_state.ys",  # abc
+    "techmap/abc_temp_dir_sanitization.ys",  # abc
+    "techmap/bug2759.ys",  # abc
+    "techmap/bug2972.ys",  # abc
+    "techmap/bug5574.ys",  # abc
+    "techmap/shiftx2mux.ys",  # abc
+    "various/abc9.ys",  # abc
+    "various/gzip_verilog.ys",  # zlib
+    "various/ice40_mince_abc9.ys",  # abc
+    "various/sim_const.ys",  # zlib
+    "various/synth_latch_warning.ys",  # abc
+    "various/tcl_apis.ys",  # tcl
+    "various/write_gzip.ys",  # zlib
+    "verilog/past_signedness.ys",  # zlib
+    "verilog/sign_array_query.ys",  # zlib
+    "verilog/unreachable_case_sign.ys",  # zlib
+]
+
+# The tests that pass with every `--@yosys//:enable_<feature>` flag off.
+test_suite(
+    name = "features_off_tests",
+    tests = [
+        ":no_host_paths_test",
+        ":yosys_binary_test",
+    ] + [
+        ":ys_" + _f.replace("/", "__").replace(".", "_")
+        for _f in YS_SCRIPTS
+        if _f not in YS_SCRIPTS_NEEDING_FEATURES
+    ],
+)
+
+# .ys script regression tests — one py_test per script file.
+[
+    py_test(
+        name = "ys_" + _f.replace("/", "__").replace(".", "_"),
+        size = "small",
+        # size = "small" implies a 60s timeout, and verilog/func_upto.ys
+        # needs ~43s on a fast machine -- too close to the limit on a
+        # loaded CI runner. Keep the small resource hint but give the
+        # slow outliers room.
+        timeout = "moderate",
+        srcs = [":run_ys_test.py"],
+        data = glob(
+            [_f.rpartition("/")[0] + "/*"],
+            exclude = [_f.rpartition("/")[0] + "/*.ys"],
+        ) + [
+            _f,
+            "@yosys",
+        ],
+        env = {
+            "YOSYS": "$(rlocationpath @yosys)",
+            "YS_SCRIPT": "$(rlocationpath " + _f + ")",
+        },
+        main = "run_ys_test.py",
+        deps = ["@rules_python//python/runfiles"],
+    )
+    for _f in YS_SCRIPTS
+]
