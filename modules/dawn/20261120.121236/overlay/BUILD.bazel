@@ -43,6 +43,11 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+config_setting(
+    name = "opt",
+    values = {"compilation_mode": "opt"},
+)
+
 _COPTS = select({
     "@platforms//os:windows": [
         "/std:c++20",
@@ -61,6 +66,11 @@ _DEFINES = [
     "TINT_BUILD_WGSL_READER=1",
     "TINT_BUILD_WGSL_WRITER=1",
 ] + select({
+    # src/utils/compiler.h requires NDEBUG or DAWN_ENABLE_ASSERTS. The toolchain defines NDEBUG
+    # for -c opt; like upstream's debug builds, enable Dawn's asserts otherwise.
+    ":opt": [],
+    "//conditions:default": ["DAWN_ENABLE_ASSERTS"],
+}) + select({
     "@platforms//os:windows": [
         "DAWN_ENABLE_BACKEND_D3D11",
         "DAWN_ENABLE_BACKEND_D3D12",
@@ -280,16 +290,33 @@ cc_library(
     }),
 )
 
+# Public API (<webgpu/...> and <dawn/...>). It needs no build macros: the export macros default to
+# a static library.
 cc_library(
-    name = "headers",
+    name = "public_headers",
     hdrs = glob([
         "include/dawn/**/*.h",
         "include/webgpu/*.h",
+    ]) + [f for f in _JSON_OUTPUTS if f.startswith("include/")] + [
+        "include/dawn/dawn_version.h",
+    ],
+    includes = ["include"],
+    # <dawn/native/VulkanBackend.h> includes <vulkan/vulkan.h>.
+    deps = select({
+        "@platforms//os:linux": ["@vulkan_headers"],
+        "//conditions:default": [],
+    }),
+)
+
+# Internal headers, include paths and build macros; only reach consumers' link via
+# :webgpu_dawn's implementation_deps.
+cc_library(
+    name = "headers",
+    hdrs = glob([
         "src/dawn/**/*.h",
         "src/dawn/**/*.inl",
         "src/dawn/partition_alloc/partition_alloc/pointers/*.h",
-    ]) + [f for f in _JSON_OUTPUTS if not f.endswith(".cpp")] + [
-        "include/dawn/dawn_version.h",
+    ]) + [f for f in _JSON_OUTPUTS if f.startswith("src/") and not f.endswith(".cpp")] + [
         "src/dawn/common/GPUInfo_autogen.h",
     ],
     defines = _DEFINES + ["TINT_BUILD_SPV_READER=0"] + select({
@@ -301,11 +328,13 @@ cc_library(
     }),
     includes = [
         ".",
-        "include",
         "src",
         "src/dawn/partition_alloc",
     ],
-    deps = [":tint"],
+    deps = [
+        ":public_headers",
+        ":tint",
+    ],
 )
 
 objc_library(
@@ -371,6 +400,12 @@ cc_library(
         ],
     }),
     copts = _COPTS,
+    # Internal headers, include paths and build macros stay out of consumers' compilations.
+    implementation_deps = [":headers"] + select({
+        "@platforms//os:macos": [":metal"],
+        "@platforms//os:linux": ["@vulkan_utility_libraries//:vulkan_utility_headers"],
+        "//conditions:default": [],
+    }),
     linkopts = select({
         "@platforms//os:windows": [
             "user32.lib",
@@ -385,12 +420,5 @@ cc_library(
         ],
     }),
     visibility = ["//visibility:public"],
-    deps = [":headers"] + select({
-        "@platforms//os:macos": [":metal"],
-        "@platforms//os:linux": [
-            "@vulkan_headers",
-            "@vulkan_utility_libraries//:vulkan_utility_headers",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = [":public_headers"],
 )
