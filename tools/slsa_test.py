@@ -44,9 +44,7 @@ class TestSlsa(unittest.TestCase):
     def test_extract_github_release_tag(self):
         self.assertEqual(
             "v1.2.3",
-            slsa.extract_github_release_tag(
-                "https://github.com/org/repo/releases/download/v1.2.3/foo.intoto.jsonl"
-            ),
+            slsa.extract_github_release_tag("https://github.com/org/repo/releases/download/v1.2.3/foo.intoto.jsonl"),
         )
         self.assertEqual(
             "js-v1.0.0+build",
@@ -60,9 +58,7 @@ class TestSlsa(unittest.TestCase):
                 "https://github.com/org/repo/releases/download/submod/v1.2.3/foo.intoto.jsonl?download=1"
             ),
         )
-        self.assertIsNone(
-            slsa.extract_github_release_tag("https://example.com/org/repo/foo.intoto.jsonl")
-        )
+        self.assertIsNone(slsa.extract_github_release_tag("https://example.com/org/repo/foo.intoto.jsonl"))
 
     def test_verify_github_provenance_ref_matching_tag_passes(self):
         slsa.verify_github_provenance_ref(
@@ -88,9 +84,7 @@ class TestSlsa(unittest.TestCase):
             ("refs/tags/v1.2.3", "pull_request_target"),
         ):
             with self.assertRaises(attestations_lib.Error) as ctx:
-                slsa.verify_github_provenance_ref(
-                    "foo.intoto.jsonl", _make_statement(ref, event_name=event), "v1.2.3"
-                )
+                slsa.verify_github_provenance_ref("foo.intoto.jsonl", _make_statement(ref, event_name=event), "v1.2.3")
             self.assertIn("pull request attestations are not allowed", str(ctx.exception))
 
     def test_verify_github_provenance_ref_allows_scheduled_branch_release(self):
@@ -106,9 +100,7 @@ class TestSlsa(unittest.TestCase):
         with self.assertRaises(attestations_lib.Error):
             slsa.verify_github_provenance_ref("foo.intoto.jsonl", json.dumps({}), "v1.2.3")
         with self.assertRaises(attestations_lib.Error):
-            slsa.verify_github_provenance_ref(
-                "foo.intoto.jsonl", _make_statement("refs/notes/commits"), "v1.2.3"
-            )
+            slsa.verify_github_provenance_ref("foo.intoto.jsonl", _make_statement("refs/notes/commits"), "v1.2.3")
 
     def test_format_cmd_handles_print_attestation_flag(self):
         verifier = slsa.Verifier("v2.7.1", "/tmp/slsa")

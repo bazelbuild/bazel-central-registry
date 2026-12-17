@@ -76,9 +76,7 @@ def verify_github_provenance_ref(attestation_basename, printed_attestation, expe
         ) from ex
 
     if not isinstance(statement, dict):
-        raise attestations_lib.Error(
-            f"{attestation_basename}: verified attestation JSON must be an object."
-        )
+        raise attestations_lib.Error(f"{attestation_basename}: verified attestation JSON must be an object.")
 
     predicate = statement.get("predicate") or {}
     build_def = predicate.get("buildDefinition") or {}
@@ -95,9 +93,7 @@ def verify_github_provenance_ref(attestation_basename, printed_attestation, expe
         event_name = event_name or inv_env.get("github_event_name")
 
     if not workflow_ref or not isinstance(workflow_ref, str):
-        raise attestations_lib.Error(
-            f"{attestation_basename}: verified attestation does not include a workflow ref."
-        )
+        raise attestations_lib.Error(f"{attestation_basename}: verified attestation does not include a workflow ref.")
 
     if event_name in _DISALLOWED_GITHUB_EVENTS or workflow_ref.startswith("refs/pull/"):
         raise attestations_lib.Error(
@@ -122,9 +118,7 @@ def verify_github_provenance_ref(attestation_basename, printed_attestation, expe
     if workflow_ref.startswith("refs/heads/"):
         return
 
-    raise attestations_lib.Error(
-        f"{attestation_basename}: unsupported attestation workflow ref {workflow_ref!r}."
-    )
+    raise attestations_lib.Error(f"{attestation_basename}: unsupported attestation workflow ref {workflow_ref!r}.")
 
 
 class PredicateType(Enum):
@@ -295,13 +289,9 @@ class Verifier:
         tmp_dir,
     ):
         fname = "_get_vsa_args" if validated_type == PredicateType.VSA else "_get_github_att_args"
-        return getattr(self, fname)(
-            module_name, attestation_path, github_source_uri, artifact_url_or_path, tmp_dir
-        )
+        return getattr(self, fname)(module_name, attestation_path, github_source_uri, artifact_url_or_path, tmp_dir)
 
-    def _get_github_att_args(
-        self, module_name, attestation_path, github_source_uri, artifact_url_or_path, tmp_dir
-    ):
+    def _get_github_att_args(self, module_name, attestation_path, github_source_uri, artifact_url_or_path, tmp_dir):
         artifact_path = self._download_artifact_if_required(artifact_url_or_path, tmp_dir)
         args = [
             "--attestation-path",
@@ -330,9 +320,7 @@ class Verifier:
 
         return _GH_RELEASE_BUILDER_ID
 
-    def _get_vsa_args(
-        self, module_name, attestation_path, github_source_uri, artifact_url_or_path, tmp_dir
-    ):
+    def _get_vsa_args(self, module_name, attestation_path, github_source_uri, artifact_url_or_path, tmp_dir):
         self._ensure_vsa_key_exists()
         artifact_digest = hashlib.sha256(self._read_url_or_file(artifact_url_or_path)).hexdigest()
         args = [
