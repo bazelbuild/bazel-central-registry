@@ -714,6 +714,43 @@ class BcrValidator:
 
         shutil.rmtree(tmp_dir)
 
+    def verify_compatibility_level_not_added(self, module_name, version):
+        """Fail if compatibility_level is newly set: by a new module, or when the previous version doesn't set it.
+
+        compatibility_level has no effect as of Bazel 8.6.0 and 9.1.0. Existing values are left alone since
+        dropping them would lower the compatibility level for users of older Bazel versions.
+        """
+        module_dot_bazel = self.registry.get_module_dot_bazel_path(module_name, version)
+        current = BcrValidator.extract_attribute_from_module(module_dot_bazel, "compatibility_level")
+        if current is None:
+            self.report(BcrValidationResult.GOOD, "MODULE.bazel doesn't set compatibility_level.")
+            return
+
+        versions = sorted(self.registry.get_metadata(module_name)["versions"], key=Version)
+        index = versions.index(version)
+        if index > 0:
+            previous_version = versions[index - 1]
+            previous_module_dot_bazel = self.registry.get_module_dot_bazel_path(module_name, previous_version)
+            if BcrValidator.extract_attribute_from_module(previous_module_dot_bazel, "compatibility_level") is not None:
+                self.report(
+                    BcrValidationResult.GOOD,
+                    f"compatibility_level is also set by the previous version {previous_version}.",
+                )
+                return
+            reason = f"but the previous version {previous_version} doesn't"
+        else:
+            reason = "but it is the first version of this module"
+
+        self.report(
+            BcrValidationResult.FAILED,
+            f"{module_name}@{version} sets `compatibility_level = {current}`, {reason}.\n"
+            "`compatibility_level` has no effect as of Bazel 8.6.0 and 9.1.0 and shouldn't be added to modules. "
+            "Please remove it from MODULE.bazel (and from overlay/MODULE.bazel, if present). "
+            "You can edit the checked-in MODULE.bazel directly, it doesn't need to match the source archive.\n"
+            "Only if you intentionally want older Bazel versions to enforce it, comment "
+            "`@bazel-io skip_check compatibility_level` on the PR.",
+        )
+
     def check_if_bazel_version_is_set(self, tasks):
         for task_name, task_config in tasks.items():
             if "bazel" not in task_config:
@@ -832,6 +869,8 @@ class BcrValidator:
         if "presubmit_task" not in skipped_validations:
             self.validate_presubmit_tasks(module_name, version)
         self.verify_module_dot_bazel(module_name, version)
+        if "compatibility_level" not in skipped_validations:
+            self.verify_compatibility_level_not_added(module_name, version)
         if "attestations" not in skipped_validations:
             self.verify_attestations(module_name, version)
 
@@ -1062,6 +1101,7 @@ def main(argv=None):
         + '"presubmit_yml", to bypass the presubmit.yml check; '
         + '"presubmit_task", to bypass the presubmit.yml tasks check; '
         + '"source_repo", to bypass the source repo verification; '
+        + '"compatibility_level", to allow newly setting compatibility_level; '
         + '"attestations", to skip the attestations check. '
         + "This flag can be repeated to skip multiple validations.",
     )
