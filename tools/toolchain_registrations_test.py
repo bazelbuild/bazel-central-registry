@@ -73,6 +73,19 @@ class ShowToolchainsTest(unittest.TestCase):
         stdout = json.dumps({"module": "foo@1.0", "registrations": []}) + "\n"
         self.assertEqual(self.show_toolchains(stdout, version="1.0+build"), [])
 
+    def test_ignores_blank_lines(self):
+        stdout = "\n  \n" + json.dumps({"module": "foo@1.0", "registrations": []}) + "\n\n"
+        self.assertEqual(self.show_toolchains(stdout), [])
+
+    def test_non_json_output(self):
+        with self.assertRaisesRegex(AnalysisError, "Failed to parse Bazel output:"):
+            self.show_toolchains("unexpected Bazelisk output\n", returncode=1)
+
+    def test_non_json_output_reports_stderr(self):
+        stderr = "".join(f"line {i}\n" for i in range(30))
+        with self.assertRaisesRegex(AnalysisError, "^line 10\n(.*\n)*line 29$"):
+            self.show_toolchains("unexpected Bazelisk output\n", stderr, returncode=1)
+
     def test_failure_without_output(self):
         stderr = "".join(f"line {i}\n" for i in range(30))
         with self.assertRaisesRegex(AnalysisError, "^line 10\n(.*\n)*line 29$"):

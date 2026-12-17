@@ -102,7 +102,11 @@ def show_toolchains(registry_root, module_name, version):
         except subprocess.TimeoutExpired:
             raise AnalysisError(f"Bazel took longer than {TIMEOUT_SECONDS} seconds")
     # Bazel prints all results before it fails because of registrations that it couldn't analyze.
-    modules = [json.loads(line) for line in result.stdout.splitlines()]
+    try:
+        modules = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+    except json.JSONDecodeError as e:
+        lines = result.stderr.splitlines()[-MAX_ERROR_LINES:]
+        raise AnalysisError("\n".join(lines) or f"Failed to parse Bazel output: {e}") from e
     if not modules:
         lines = result.stderr.splitlines()[-MAX_ERROR_LINES:]
         raise AnalysisError("\n".join(lines) or f"Bazel failed with exit code {result.returncode}")
