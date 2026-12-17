@@ -73,6 +73,57 @@ class TestBcrValidation(unittest.TestCase):
         _, message = self.bcr_validator.validation_results[-1]
         self.assertIn("strip_prefix 'missing' may not match the archive layout", message)
 
+    def _write_versions(self, root, module_name, versions):
+        """Write a fake registry module; `versions` maps each version to its compatibility_level or None."""
+        module_dir = Path(root) / "modules" / module_name
+        for version, level in versions.items():
+            (module_dir / version).mkdir(parents=True)
+            attrs = f'name = "{module_name}", version = "{version}"'
+            if level is not None:
+                attrs += f", compatibility_level = {level}"
+            (module_dir / version / "MODULE.bazel").write_text(f"module({attrs})\n")
+        (module_dir / "metadata.json").write_text('{"versions": [' + ", ".join(f'"{v}"' for v in versions) + "]}")
+
+    def _check_compatibility_level(self, versions, version):
+        with tempfile.TemporaryDirectory() as root:
+            self._write_versions(root, "foo", versions)
+            validator = BcrValidator(registry=RegistryClient(root), upstream=None, should_fix=False)
+            validator.verify_compatibility_level_not_added("foo", version)
+            return validator.validation_results[-1]
+
+    def test_compatibility_level_unset(self):
+        result, _ = self._check_compatibility_level({"1.0.0": None}, "1.0.0")
+        self.assertEqual(BcrValidationResult.GOOD, result)
+
+    def test_compatibility_level_set_by_new_module(self):
+        for level in (0, 1):
+            result, message = self._check_compatibility_level({"1.0.0": level}, "1.0.0")
+            self.assertEqual(BcrValidationResult.FAILED, result)
+            self.assertIn("first version of this module", message)
+
+    def test_compatibility_level_newly_added(self):
+        result, message = self._check_compatibility_level({"1.0.0": None, "2.0.0": 2}, "2.0.0")
+        self.assertEqual(BcrValidationResult.FAILED, result)
+        self.assertIn("previous version 1.0.0 doesn't", message)
+
+    def test_compatibility_level_kept(self):
+        result, _ = self._check_compatibility_level({"1.0.0": 1, "2.0.0": 2}, "2.0.0")
+        self.assertEqual(BcrValidationResult.GOOD, result)
+
+    def test_compatibility_level_version_missing_from_metadata(self):
+        with tempfile.TemporaryDirectory() as root:
+            self._write_versions(root, "foo", {"1.0.0": None, "2.0.0": 2})
+            (Path(root) / "modules" / "foo" / "metadata.json").write_text('{"versions": ["1.0.0"]}')
+            validator = BcrValidator(registry=RegistryClient(root), upstream=None, should_fix=False)
+            validator.verify_compatibility_level_not_added("foo", "2.0.0")
+            result, message = validator.validation_results[-1]
+        self.assertEqual(BcrValidationResult.FAILED, result)
+        self.assertIn("previous version 1.0.0 doesn't", message)
+
+    def test_compatibility_level_kept_in_backport(self):
+        result, _ = self._check_compatibility_level({"1.0.0": 1, "2.0.0": None, "1.0.1": 1}, "1.0.1")
+        self.assertEqual(BcrValidationResult.GOOD, result)
+
     def test_is_ref_in_original_repo_rejects_pull_request_refs(self):
         # Pull-request refs (refs/pull/N/head and refs/pull/N/merge) are created by
         # GitHub for any opened PR, including from forks, and point at commits that
