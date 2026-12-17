@@ -1,0 +1,65 @@
+"""tpp_kiln.abi: the contract between kiln and its plugins, and the Go and Rust
+helpers that plugins use. Apache-2.0, like everything under abi/.
+
+Depend on it with bazel_dep(name = "tpp_kiln.abi", version = "X.Y.Z").
+"""
+
+module(
+    name = "tpp_kiln.abi",
+    # Stamped from the release tag by scripts/set-version.sh.
+    version = "0.1.2",
+)
+
+bazel_dep(name = "rules_go", version = "0.66.0")
+bazel_dep(name = "gazelle", version = "0.55.0")
+bazel_dep(name = "protobuf", version = "37.0")
+bazel_dep(name = "rules_rust", version = "0.75.0")
+
+# The C library, c/.
+bazel_dep(name = "rules_cc", version = "0.2.26")
+bazel_dep(name = "platforms", version = "1.1.0")
+
+# The Go modules that go/go.mod requires: google.golang.org/protobuf.
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
+go_deps.from_file(go_mod = "//go:go.mod")
+use_repo(go_deps, "org_golang_google_protobuf")
+
+# The Go toolchain, when this module is the root (building abi/ on its own).
+go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk", dev_dependency = True)
+go_sdk.from_file(go_mod = "//go:go.mod")
+
+# The crates that rust/Cargo.toml requires, for Bazel. Keep these specs as
+# Cargo.toml has them (repocheck checks this). They are listed here,
+# and not read from Cargo.toml, so that the lockfiles in rust/bazel do not
+# change with each release of kiln-abi. After changing them, run from abi/:
+#   CARGO_BAZEL_REPIN=1 bazel build //rust:kiln_abi
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+crate.spec(
+    default_features = False,
+    features = [
+        "derive",
+        "std",
+    ],
+    package = "prost",
+    repositories = ["kiln_abi_crates"],
+    version = "0.14",
+)
+crate.spec(
+    features = ["derive"],
+    package = "serde",
+    repositories = ["kiln_abi_crates"],
+    version = "1",
+)
+crate.spec(
+    features = ["raw_value"],
+    package = "serde_json",
+    repositories = ["kiln_abi_crates"],
+    version = "1",
+)
+crate.from_specs(
+    # The name is unique across modules: protobuf already uses "crates".
+    name = "kiln_abi_crates",
+    cargo_lockfile = "//rust:bazel/Cargo.lock",
+    lockfile = "//rust:bazel/Cargo.Bazel.lock",
+)
+use_repo(crate, "kiln_abi_crates")
