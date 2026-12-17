@@ -97,6 +97,17 @@ py_library(
     imports = ["."],
     deps = [
         ":attestations",
+        ":registry",
+    ],
+)
+
+py_test(
+    name = "slsa_test",
+    srcs = ["slsa_test.py"],
+    legacy_create_init = 0,
+    deps = [
+        ":attestations",
+        ":slsa",
     ],
 )
 
