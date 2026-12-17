@@ -110,6 +110,16 @@ class TestBcrValidation(unittest.TestCase):
         result, _ = self._check_compatibility_level({"1.0.0": 1, "2.0.0": 2}, "2.0.0")
         self.assertEqual(BcrValidationResult.GOOD, result)
 
+    def test_compatibility_level_version_missing_from_metadata(self):
+        with tempfile.TemporaryDirectory() as root:
+            self._write_versions(root, "foo", {"1.0.0": None, "2.0.0": 2})
+            (Path(root) / "modules" / "foo" / "metadata.json").write_text('{"versions": ["1.0.0"]}')
+            validator = BcrValidator(registry=RegistryClient(root), upstream=None, should_fix=False)
+            validator.verify_compatibility_level_not_added("foo", "2.0.0")
+            result, message = validator.validation_results[-1]
+        self.assertEqual(BcrValidationResult.FAILED, result)
+        self.assertIn("previous version 1.0.0 doesn't", message)
+
     def test_compatibility_level_kept_in_backport(self):
         result, _ = self._check_compatibility_level({"1.0.0": 1, "2.0.0": None, "1.0.1": 1}, "1.0.1")
         self.assertEqual(BcrValidationResult.GOOD, result)

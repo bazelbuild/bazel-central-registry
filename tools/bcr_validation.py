@@ -726,7 +726,8 @@ class BcrValidator:
             self.report(BcrValidationResult.GOOD, "MODULE.bazel doesn't set compatibility_level.")
             return
 
-        versions = sorted(self.registry.get_metadata(module_name)["versions"], key=Version)
+        # verify_module_existence reports a version missing from metadata.json without aborting.
+        versions = sorted(set(self.registry.get_metadata(module_name)["versions"]) | {version}, key=Version)
         index = versions.index(version)
         if index > 0:
             previous_version = versions[index - 1]
