@@ -59,9 +59,10 @@ bazel build @ffmpeg//:avcodec --@ffmpeg//:enable_h264_vaapi_hwaccel=True
 The accelerator flag selects the decoder and the VA-API and DRM hardware
 contexts. Use `--@ffmpeg//:enable_vaapi=True` for the contexts alone.
 VA-API is off by default for both bare and `with_defaults/` targets.
-The build uses the BCR `libva` and `libdrm`
-modules. At runtime, the process needs access to a render node such as
-`/dev/dri/renderD128` and a compatible VA driver.
+When enabled, both install trees include the public `libva` headers under
+`include/va/` for consumers of `libavutil/hwcontext_vaapi.h`. The build
+uses the BCR `libva` and `libdrm` modules. At runtime, the process needs
+access to a render node such as `/dev/dri/renderD128` and a compatible VA driver.
 
 To export a decoded `AV_PIX_FMT_VAAPI` frame, set the destination frame's
 format to `AV_PIX_FMT_DRM_PRIME` and call `av_hwframe_map` with
@@ -134,7 +135,7 @@ independently.
 | BCR module | Flags (after `--@ffmpeg//:`) |
 | ---------- | ------------------------- |
 | `codec2@1.2.0` | `enable_libcodec2_decoder`, `enable_libcodec2_encoder` |
-| `dav1d@1.5.4` | `enable_libdav1d_decoder` |
+| `dav1d@1.5.4` (`1.5.4.bcr.1` from FFmpeg `9.0.1.beta.bcr.7`) | `enable_libdav1d_decoder` |
 | `gsm@1.0.24` | `enable_libgsm_decoder`, `enable_libgsm_encoder`, `enable_libgsm_ms_decoder`, `enable_libgsm_ms_encoder` |
 | `lame@4.0` | `enable_libmp3lame_encoder` |
 | `libjxl@0.12.0.bcr.1` | `enable_libjxl_decoder`, `enable_libjxl_encoder`, `enable_libjxl_anim_decoder`, `enable_libjxl_anim_encoder` |
