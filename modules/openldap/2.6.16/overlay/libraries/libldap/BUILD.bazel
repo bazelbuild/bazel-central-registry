@@ -1,0 +1,398 @@
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license_kind.bzl", "license_kind")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_cc_autoconf//autoconf:autoconf_linkopts.bzl", "autoconf_linkopts")
+load("//build:mkversion.bzl", "mkversion")
+
+# ScanCode's other-permissive_203 rule matches the notice in modrdn.c and
+# clients/tools/ldapmodrdn.c.
+license_kind(
+    name = "other_permissive",
+    full_name = "Other Permissive Licenses",
+    identifier = "LicenseRef-scancode-other-permissive",
+)
+
+# Excerpted from modrdn.c lines 18-24.
+license(
+    name = "gomez_license",
+    kind = ":other_permissive",
+    text = "LICENSE.gomez",
+)
+
+# No upstream outside OpenLDAP is known, so the purl names its repository.
+package_metadata(
+    name = "gomez_metadata",
+    attributes = [":gomez_license"],
+    purl = "pkg:github/openldap/openldap",
+    visibility = ["//clients/tools:__pkg__"],
+)
+
+filegroup(
+    name = "gomez_sources",
+    srcs = ["modrdn.c"],
+    applicable_licenses = [
+        ":gomez_metadata",
+        "//:package_metadata",
+    ],
+)
+
+filegroup(
+    name = "novell_sources",
+    srcs = [
+        "controls.c",
+        "request.c",
+        "result.c",
+        "sortctrl.c",
+        "utf-8-conv.c",
+        "vlvctrl.c",
+    ],
+    applicable_licenses = [
+        "//build:novell_metadata",
+        # Novell's notices cover its changes; the rest of each file is the Foundation's.
+        "//:package_metadata",
+    ],
+)
+
+# Excerpted from os-local.c lines 19-23.
+license(
+    name = "padl_license",
+    kind = "@package_metadata//licenses/spdx:PADL",
+    text = "LICENSE.padl",
+)
+
+# No upstream outside OpenLDAP is known, so the purl names its repository and the file.
+package_metadata(
+    name = "padl_metadata",
+    attributes = [":padl_license"],
+    purl = "pkg:github/openldap/openldap#libraries/libldap/os-local.c",
+)
+
+filegroup(
+    name = "padl_sources",
+    srcs = ["os-local.c"],
+    applicable_licenses = [
+        ":padl_metadata",
+        "//:package_metadata",
+    ],
+)
+
+cc_library(
+    name = "ldap",
+    srcs = [
+        # Makefile.in's OBJS, in its order.
+        "bind.c",
+        "open.c",
+        ":novell_sources",
+        "error.c",
+        "compare.c",
+        "search.c",
+        # controls.c: in :novell_sources.
+        "messages.c",
+        "references.c",
+        "extended.c",
+        "cyrus.c",
+        "modify.c",
+        "add.c",
+        ":gomez_sources",
+        "delete.c",
+        "abandon.c",
+        "sasl.c",
+        "sbind.c",
+        "unbind.c",
+        "cancel.c",
+        "filter.c",
+        "free.c",
+        "sort.c",
+        "passwd.c",
+        "whoami.c",
+        "vc.c",
+        "getdn.c",
+        "getentry.c",
+        "getattr.c",
+        "getvalues.c",
+        "addentry.c",
+        # request.c: in :novell_sources.
+        "os-ip.c",
+        "url.c",
+        "pagectrl.c",
+        # sortctrl.c: in :novell_sources.
+        # vlvctrl.c: in :novell_sources.
+        "init.c",
+        "options.c",
+        "print.c",
+        "string.c",
+        "util-int.c",
+        "schema.c",
+        "charray.c",
+        ":padl_sources",
+        "dnssrv.c",
+        "utf-8.c",
+        # utf-8-conv.c: in :novell_sources.
+        "tls2.c",
+        "tls_o.c",
+        "tls_g.c",
+        "turn.c",
+        "ppolicy.c",
+        "dds.c",
+        "txn.c",
+        "ldap_sync.c",
+        "stctrl.c",
+        "assertion.c",
+        "deref.c",
+        "ldifutil.c",
+        "ldif.c",
+        "fetch.c",
+        "lbase64.c",
+        "msctrl.c",
+        "psearchctrl.c",
+        "threads.c",
+        "rdwr.c",
+        "tpool.c",
+        "rq.c",
+        "thr_posix.c",
+        "thr_thr.c",
+        "thr_nt.c",
+        "thr_pth.c",
+        "thr_debug.c",
+        "account_usability.c",
+        "avl.c",
+        "tavl.c",
+        ":version_c",
+    ],
+    hdrs = [
+        "//include:ldap.h",
+        "//include:ldap_features_h",
+        "//include:ldap_schema.h",
+        "//include:ldif.h",
+        "//include:novell_headers",
+        "//include:openldap.h",
+    ],
+    implementation_deps = [
+        ":internal_hdrs",
+        ":lthread_libs",
+        "//include:internal_hdrs",
+    ] + select({
+        "//:tls_openssl": [
+            "@openssl//:crypto",
+            "@openssl//:ssl",
+        ],
+        "//conditions:default": [],
+    }),
+    # Upstream applies ldap.map only to its shared library. Without this, a dynamic-mode link makes this
+    # target a shared object of its own that exports every symbol, untagged.
+    linkstatic = True,
+    local_defines = ["LDAP_LIBRARY"],
+    strip_include_prefix = "/include",
+    visibility = ["//:__subpackages__"],
+    deps = ["//libraries/liblber:lber"],
+)
+
+cc_library(
+    name = "internal_hdrs",
+    hdrs = [
+        "ldap-int.h",
+        "ldap-tls.h",
+    ],
+    # threads.c includes it twice, the second time with LDAP_THREAD_IMPLEMENTATION defined.
+    textual_hdrs = ["ldap_thr_debug.h"],
+    deps = [
+        "//include:internal_hdrs",
+        "//libraries/liblber:internal_hdrs",
+    ],
+)
+
+# configure's LTHREAD_LIBS. Its LIBS, the rest of upstream's link line besides TLS, comes through
+# liblber, whose own link line is LIBS.
+autoconf_linkopts(
+    name = "lthread_libs",
+    vars = ["LTHREAD_LIBS"],
+    deps = ["//:configure"],
+)
+
+mkversion(
+    name = "version_c",
+    out = "version.c",
+    application = "libldap.la",
+)
+
+# Makefile.in's PROGRAMS whose exit status reports a failure: apitest's API information and option
+# queries, urltest's URL parse and ftest's filter parse. dntest exits zero whatever it finds; ltest
+# and testavl read commands from stdin. Each links Makefile.in's XLIBS.
+cc_test(
+    name = "apitest",
+    size = "small",
+    srcs = ["apitest.c"],
+    deps = [
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
+
+# Examples from doc/rfc/rfc4516.txt section 4.
+cc_test(
+    name = "urltest_search",
+    size = "small",
+    srcs = ["urltest.c"],
+    args = ["ldap://ldap1.example.net:6666/o=University%20of%20Michigan,c=US??sub?(cn=Babs%20Jensen)"],
+    deps = [
+        ":internal_hdrs",
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
+
+cc_test(
+    name = "urltest_uppercase_scheme",
+    size = "small",
+    srcs = ["urltest.c"],
+    args = ["LDAP://ldap1.example.com/c=GB?objectClass?ONE"],
+    deps = [
+        ":internal_hdrs",
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
+
+cc_test(
+    name = "urltest_escaped_filter",
+    size = "small",
+    srcs = ["urltest.c"],
+    args = ["ldap://ldap3.example.com/o=Babsco,c=US???(four-octet=%5c00%5c00%5c00%5c04)"],
+    deps = [
+        ":internal_hdrs",
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
+
+cc_test(
+    name = "urltest_critical_extension",
+    size = "small",
+    srcs = ["urltest.c"],
+    args = ["ldap:///??sub??!e-bindname=cn=Manager%2cdc=example%2cdc=com"],
+    deps = [
+        ":internal_hdrs",
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
+
+# Schemes outside RFC 4516, as doc/man/man8/slapd.8 and doc/man/man5/ldap.conf.5 spell them.
+cc_test(
+    name = "urltest_ldaps",
+    size = "small",
+    srcs = ["urltest.c"],
+    args = ["ldaps:///"],
+    deps = [
+        ":internal_hdrs",
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
+
+cc_test(
+    name = "urltest_ldapi",
+    size = "small",
+    srcs = ["urltest.c"],
+    args = ["ldapi://%2Fusr%2Flocal%2Fvar%2Fldapi"],
+    deps = [
+        ":internal_hdrs",
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
+
+# Examples from doc/rfc/rfc4515.txt section 4.
+cc_test(
+    name = "ftest_and_or",
+    size = "small",
+    srcs = ["ftest.c"],
+    args = ["'(&(objectClass=Person)(|(sn=Jensen)(cn=Babs J*)))'"],
+    deps = [
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
+
+cc_test(
+    name = "ftest_not",
+    size = "small",
+    srcs = ["ftest.c"],
+    args = ["'(!(cn=Tim Howes))'"],
+    deps = [
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
+
+cc_test(
+    name = "ftest_substrings",
+    size = "small",
+    srcs = ["ftest.c"],
+    args = ["'(o=univ*of*mich*)'"],
+    deps = [
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
+
+cc_test(
+    name = "ftest_extensible",
+    size = "small",
+    srcs = ["ftest.c"],
+    args = ["'(sn:dn:2.4.6.8.10:=Barney Rubble)'"],
+    deps = [
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
+
+cc_test(
+    name = "ftest_escaped",
+    size = "small",
+    srcs = ["ftest.c"],
+    args = ["'(o=Parens R Us \\28for all your parenthetical needs\\29)'"],
+    deps = [
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
+
+cc_test(
+    name = "ftest_escaped_octets",
+    size = "small",
+    srcs = ["ftest.c"],
+    args = ["'(bin=\\00\\00\\00\\04)'"],
+    deps = [
+        ":ldap",
+        "//include:internal_hdrs",
+        "//libraries/liblber:lber",
+        "//libraries/liblutil:lutil",
+    ],
+)
