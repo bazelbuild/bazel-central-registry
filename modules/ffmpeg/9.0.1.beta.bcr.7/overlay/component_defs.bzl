@@ -4551,7 +4551,7 @@ COMPONENT_REGISTRY = {
     "wmv3_decoder": {"select": ["vc1_decoder"], "type": "decoder"},
     "wmv3_dxva2_hwaccel": {"select": ["vc1_dxva2_hwaccel"], "type": "hwaccel"},
     "wmv3_nvdec_hwaccel": {"select": ["vc1_nvdec_hwaccel"], "type": "hwaccel"},
-    "wmv3_vaapi_hwaccel": {"select": ["vc1_vaapi_hwaccel"], "type": "hwaccel"},
+    "wmv3_vaapi_hwaccel": {"select": ["vc1_vaapi_hwaccel", "wmv3_decoder"], "type": "hwaccel"},
     "wmv3_vdpau_hwaccel": {"select": ["vc1_vdpau_hwaccel"], "type": "hwaccel"},
     "wmv3image_decoder": {"select": ["wmv3_decoder"], "type": "decoder"},
     "wnv1_decoder": {"type": "decoder"},

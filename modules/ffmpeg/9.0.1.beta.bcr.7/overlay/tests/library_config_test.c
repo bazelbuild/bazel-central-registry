@@ -11,6 +11,10 @@
 #error VA-API and DRM configuration must match the libavutil dependencies
 #endif
 
+#if CONFIG_WMV3_VAAPI_HWACCEL && !CONFIG_WMV3_DECODER
+#error The WMV3 VA-API accelerator requires the WMV3 decoder
+#endif
+
 #if CONFIG_LIBXCB != EXPECT_LIBXCB || \
     CONFIG_LIBXCB_SHAPE != EXPECT_LIBXCB || \
     CONFIG_LIBXCB_SHM != EXPECT_LIBXCB || \
