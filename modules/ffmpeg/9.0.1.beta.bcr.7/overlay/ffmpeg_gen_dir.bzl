@@ -115,7 +115,8 @@ def _ffmpeg_install_tree_impl(ctx):
     out = ctx.actions.declare_directory(ctx.label.name)
 
     install_manifest_lines = []
-    headers = {}
+    header_inputs = []
+    seen_headers = {}
 
     library_inputs = []
     seen_libraries = {}
@@ -130,8 +131,15 @@ def _ffmpeg_install_tree_impl(ctx):
 
         for header in cc_info.compilation_context.headers.to_list():
             relpath = _header_relpath(header, workspace_name)
-            if relpath:
-                headers.setdefault(relpath, header)
+            if not relpath or relpath in seen_headers:
+                continue
+            seen_headers[relpath] = True
+            header_inputs.append(header)
+            install_manifest_lines.append("{}\t{}\t{}".format(
+                out.path + "/include",
+                header.path,
+                _strip_prefix_for_relpath(header, relpath),
+            ))
 
         for file in dep[DefaultInfo].files.to_list():
             if not _is_library_file(file.basename):
@@ -185,19 +193,6 @@ def _ffmpeg_install_tree_impl(ctx):
                 seen_link_flags[link_flag] = True
                 link_flags.append(link_flag)
 
-    # hwcontext_vaapi.h includes <va/va.h>. Preserve libva's public include
-    # paths even when Bazel supplies the headers through _virtual_includes.
-    if ctx.attr.libva:
-        for header in ctx.attr.libva[CcInfo].compilation_context.direct_public_headers:
-            headers["va/" + header.basename] = header
-
-    for relpath, header in headers.items():
-        install_manifest_lines.append("{}\t{}\t{}".format(
-            out.path + "/include",
-            header.path,
-            _strip_prefix_for_relpath(header, relpath),
-        ))
-
     install_manifest = ctx.actions.declare_file(ctx.label.name + "_install_tree.tsv")
     link_flags_manifest = ctx.actions.declare_file(ctx.label.name + "_install_tree/link-flags.txt")
 
@@ -210,7 +205,7 @@ def _ffmpeg_install_tree_impl(ctx):
     ctx.actions.write(install_manifest, "\n".join(install_manifest_lines) + "\n")
 
     inputs = depset(
-        direct = headers.values() + library_inputs + [
+        direct = header_inputs + library_inputs + [
             install_manifest,
             link_flags_manifest,
         ],
@@ -234,7 +229,6 @@ ffmpeg_install_tree = rule(
             mandatory = True,
             providers = [CcInfo],
         ),
-        "libva": attr.label(providers = [CcInfo]),
         "_install_tree_tool": attr.label(
             allow_single_file = True,
             default = Label("//:_ffmpeg_install_tree_tool"),

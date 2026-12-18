@@ -59,10 +59,9 @@ bazel build @ffmpeg//:avcodec --@ffmpeg//:enable_h264_vaapi_hwaccel=True
 The accelerator flag selects the decoder and the VA-API and DRM hardware
 contexts. Use `--@ffmpeg//:enable_vaapi=True` for the contexts alone.
 VA-API is off by default for both bare and `with_defaults/` targets.
-When enabled, both install trees include the public `libva` headers under
-`include/va/` for consumers of `libavutil/hwcontext_vaapi.h`. The build
-uses the BCR `libva` and `libdrm` modules. At runtime, the process needs
-access to a render node such as `/dev/dri/renderD128` and a compatible VA driver.
+The build uses the BCR `libva` and `libdrm`
+modules. At runtime, the process needs access to a render node such as
+`/dev/dri/renderD128` and a compatible VA driver.
 
 To export a decoded `AV_PIX_FMT_VAAPI` frame, set the destination frame's
 format to `AV_PIX_FMT_DRM_PRIME` and call `av_hwframe_map` with
