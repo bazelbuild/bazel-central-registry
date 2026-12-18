@@ -59,7 +59,7 @@ class ShowToolchainsTest(unittest.TestCase):
         self.assertEqual(args[:4], ["bazel", "--nosystem_rc", "--nohome_rc", "--batch"])
         self.assertTrue(args[4].startswith("--output_base="))
         self.assertEqual(args[5:], ["mod", "show_toolchains", "foo", "--output=json"])
-        self.assertEqual(mock.call_args.kwargs["env"]["USE_BAZEL_VERSION"], "9.4.0rc2")
+        self.assertEqual(mock.call_args.kwargs["env"]["USE_BAZEL_VERSION"], "9.4.0")
         self.assertEqual(workspace_files["MODULE.bazel"], f"bazel_dep(name = 'foo', version = '{version}')\n")
         self.assertIn("common --registry=file:///registry\n", workspace_files[".bazelrc"])
         return registrations

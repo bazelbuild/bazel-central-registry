@@ -38,7 +38,7 @@ from typing import NamedTuple
 
 DISCUSSION_URL = "https://github.com/bazelbuild/bazel/discussions/32428"
 SKIP_COMMAND = "@bazel-io skip_check toolchain_registrations"
-BAZEL_VERSION = "9.4.0rc2"
+BAZEL_VERSION = "9.4.0"
 # Bazel 9.4.0 defines these types in @bazel_tools. With --repo_env=BAZEL_INCOMPATIBLE_TOOLCHAIN_TYPES_IN_RULES=1,
 # Bazel 10 moves them to rules_cc, rules_java and rules_python, which then own them.
 BAZEL_TOOLS_TYPE_OWNERS = {
