@@ -83,7 +83,7 @@ class ShowToolchainsTest(unittest.TestCase):
 
     def test_non_json_output_reports_stderr(self):
         stderr = "".join(f"line {i}\n" for i in range(30))
-        with self.assertRaisesRegex(AnalysisError, "^line 10\n(.*\n)*line 29$"):
+        with self.assertRaisesRegex(AnalysisError, "^Failed to parse Bazel output: .*\nline 10\n(.*\n)*line 29$"):
             self.show_toolchains("unexpected Bazelisk output\n", stderr, returncode=1)
 
     def test_failure_without_output(self):
@@ -123,6 +123,13 @@ class AnalyzeModuleTest(unittest.TestCase):
         result = self.analyze('reg = register_toolchains\nreg("//:a")\n')
         self.assertEqual(result.findings, [Finding(2, "//:a", ["@@bazel_tools//tools/cpp:toolchain_type"])])
 
+    def test_skips_comments(self, show_toolchains):
+        show_toolchains.return_value = [
+            registration("//:a", toolchain("@@foo+//:a", "@@bazel_tools//tools/cpp:toolchain_type", "bazel_tools@_"))
+        ]
+        result = self.analyze('# register_toolchains("//:a")\nregister_toolchains(\n    # "//:a",\n    "//:a",\n)\n')
+        self.assertEqual(result.findings, [Finding(4, "//:a", ["@@bazel_tools//tools/cpp:toolchain_type"])])
+
     def test_findings_and_problems(self, show_toolchains):
         show_toolchains.return_value = [
             registration(
@@ -156,7 +163,10 @@ register_toolchains(OTHER)
         )
         self.assertEqual(
             result.problems,
-            ["//:all: boom", "@unknown//:all: No repository visible as '@unknown' from repository '@@foo+'"],
+            [
+                "//:all (@@foo+//:w): boom",
+                "@unknown//:all: No repository visible as '@unknown' from repository '@@foo+'",
+            ],
         )
 
     def test_rulesets_own_their_bazel_tools_types(self, show_toolchains):

@@ -60,7 +60,7 @@ class AnalysisError(Exception):
 
 class Finding(NamedTuple):
     # The line of the pattern in MODULE.bazel, or None if it isn't a string literal there.
-    line: int
+    line: int | None
     pattern: str
     # The toolchain types that the module doesn't own.
     types: list
@@ -78,8 +78,12 @@ def show_toolchains(registry_root, module_name, version):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
         workspace = pathlib.Path(root, "workspace")
         workspace.mkdir()
-        (workspace / "MODULE.bazel").write_text(f"bazel_dep(name = '{module_name}', version = '{version}')\n")
-        (workspace / ".bazelrc").write_text(f"common --registry={registry_root.as_uri()}\ncommon --lockfile_mode=off\n")
+        (workspace / "MODULE.bazel").write_text(
+            f"bazel_dep(name = '{module_name}', version = '{version}')\n", encoding="utf-8"
+        )
+        (workspace / ".bazelrc").write_text(
+            f"common --registry={registry_root.as_uri()}\ncommon --lockfile_mode=off\n", encoding="utf-8"
+        )
         try:
             result = subprocess.run(
                 [
@@ -95,8 +99,8 @@ def show_toolchains(registry_root, module_name, version):
                 ],
                 cwd=workspace,
                 capture_output=True,
+                encoding="utf-8",
                 env={**os.environ, "USE_BAZEL_VERSION": BAZEL_VERSION},
-                text=True,
                 timeout=TIMEOUT_SECONDS,
             )
         except subprocess.TimeoutExpired:
@@ -106,7 +110,7 @@ def show_toolchains(registry_root, module_name, version):
         modules = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
     except json.JSONDecodeError as e:
         lines = result.stderr.splitlines()[-MAX_ERROR_LINES:]
-        raise AnalysisError("\n".join(lines) or f"Failed to parse Bazel output: {e}") from e
+        raise AnalysisError("\n".join([f"Failed to parse Bazel output: {e}", *lines])) from e
     if not modules:
         lines = result.stderr.splitlines()[-MAX_ERROR_LINES:]
         raise AnalysisError("\n".join(lines) or f"Bazel failed with exit code {result.returncode}")
@@ -121,7 +125,7 @@ def show_toolchains(registry_root, module_name, version):
 def analyze_module(registry_root, module_name, version):
     """Finds the module's non-dev registrations for toolchain types it doesn't own."""
     path = pathlib.PurePosixPath("modules", module_name, version, "MODULE.bazel")
-    module_dot_bazel = (registry_root / path).read_text()
+    module_dot_bazel = (registry_root / path).read_text(encoding="utf-8")
     # Also covers calls through other names, such as `reg = register_toolchains`.
     if "register_toolchains" not in module_dot_bazel:
         return Result(str(path), [], [])
@@ -138,7 +142,7 @@ def analyze_module(registry_root, module_name, version):
             continue
         for target in registration["targets"]:
             if "error" in target:
-                problems.append(f"{pattern}: {target['error']}")
+                problems.append(f"{pattern} ({target['label']}): {target['error']}")
                 continue
             toolchain_type = target["toolchain_type"]
             owner = BAZEL_TOOLS_TYPE_OWNERS.get(toolchain_type, target["toolchain_type_owner"].partition("@")[0])
@@ -147,7 +151,14 @@ def analyze_module(registry_root, module_name, version):
     lines = module_dot_bazel.splitlines()
     findings = []
     for pattern, types in foreign.items():
-        line = next((i for i, text in enumerate(lines, 1) if f'"{pattern}"' in text or f"'{pattern}'" in text), None)
+        line = next(
+            (
+                i
+                for i, text in enumerate(lines, 1)
+                if not text.lstrip().startswith("#") and (f'"{pattern}"' in text or f"'{pattern}'" in text)
+            ),
+            None,
+        )
         findings.append(Finding(line, pattern, sorted(types)))
     return Result(str(path), findings, problems)
 
