@@ -1,0 +1,125 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
+
+# Linux loader and DRM backend from va/meson.build. The release tarball
+# already contains va/va_version.h. LIBVA_DRIVERS_PATH overrides these
+# runtime search paths when the driver is installed elsewhere.
+cc_library(
+    name = "va",
+    srcs = [
+        "va/sysdeps.h",
+        "va/va.c",
+        "va/va_internal.h",
+        "va/va_str.c",
+        "va/va_trace.c",
+        "va/va_trace.h",
+    ],
+    hdrs = glob(
+        ["va/*.h"],
+        exclude = [
+            "va/sysdeps.h",
+            "va/va_internal.h",
+            "va/va_trace.h",
+            "va/va_x11.h",
+        ],
+    ),
+    linkopts = [
+        "-ldl",
+        "-pthread",
+    ],
+    linkstatic = True,
+    local_defines = [
+        "HAVE_SECURE_GETENV",
+        'SYSCONFDIR=\\"/etc\\"',
+    ] + select({
+        "@platforms//cpu:x86_64": ['VA_DRIVERS_PATH=\\"/usr/lib/x86_64-linux-gnu/dri:/usr/lib64/dri:/usr/lib/dri\\"'],
+        "@platforms//cpu:aarch64": ['VA_DRIVERS_PATH=\\"/usr/lib/aarch64-linux-gnu/dri:/usr/lib64/dri:/usr/lib/dri\\"'],
+        "//conditions:default": ['VA_DRIVERS_PATH=\\"/usr/lib64/dri:/usr/lib/dri\\"'],
+    }),
+    strip_include_prefix = "/",
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "libva",
+    actual = "va",
+    visibility = ["//visibility:public"],
+)
+
+# The DRM sources include these headers without the public va/ prefix.
+cc_library(
+    name = "drm_internal_headers",
+    hdrs = [
+        "va/sysdeps.h",
+        "va/va_backend.h",
+        "va/va_drmcommon.h",
+        "va/va_internal.h",
+    ],
+    strip_include_prefix = "va",
+)
+
+cc_library(
+    name = "va-drm",
+    srcs = [
+        "va/drm/va_drm.c",
+        "va/drm/va_drm_auth.c",
+        "va/drm/va_drm_auth.h",
+        "va/drm/va_drm_auth_x11.h",
+        "va/drm/va_drm_utils.c",
+        "va/drm/va_drm_utils.h",
+    ],
+    hdrs = ["va/drm/va_drm.h"],
+    implementation_deps = [
+        "drm_internal_headers",
+        "@libdrm",
+    ],
+    include_prefix = "va",
+    linkstatic = True,
+    local_defines = ["HAVE_SECURE_GETENV"],
+    strip_include_prefix = "va/drm",
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//visibility:public"],
+    deps = ["va"],
+)
+
+# Keep the legacy .symver alias and its linker script on the shared
+# library only. A downstream static link does not define VA_API_0.32.0.
+cc_library(
+    name = "va_compat",
+    srcs = [
+        "va/sysdeps.h",
+        "va/va_compat.c",
+    ],
+    linkstatic = True,
+    deps = ["va"],
+)
+
+cc_shared_library(
+    name = "va_shared",
+    additional_linker_inputs = ["va/libva.syms"],
+    shared_lib_name = "libva.so.2",
+    target_compatible_with = ["@platforms//os:linux"],
+    user_link_flags = [
+        "-Wl,-soname,libva.so.2",
+        "-Wl,--version-script=$(location va/libva.syms)",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "va",
+        "va_compat",
+    ],
+)
+
+cc_shared_library(
+    name = "va-drm_shared",
+    dynamic_deps = [
+        "va_shared",
+        "@libdrm//:drm_shared",
+    ],
+    shared_lib_name = "libva-drm.so.2",
+    target_compatible_with = ["@platforms//os:linux"],
+    user_link_flags = ["-Wl,-soname,libva-drm.so.2"],
+    visibility = ["//visibility:public"],
+    deps = ["va-drm"],
+)

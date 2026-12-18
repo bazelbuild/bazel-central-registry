@@ -47,6 +47,29 @@ AV1 NVENC encoders can be enabled with their component flags (for example,
 13.0.19.1 headers without requiring a CUDA toolkit; encoding at runtime
 requires a compatible NVIDIA driver (570 or newer on Linux).
 
+### VA-API decoding and DRM PRIME on Linux
+
+Starting with `9.0.1.beta.bcr.7`, you can enable VA-API decoding per codec.
+This command enables H.264 decoding on a headless Linux machine.
+
+```bash
+bazel build @ffmpeg//:avcodec --@ffmpeg//:enable_h264_vaapi_hwaccel=True
+```
+
+The accelerator flag selects the decoder and the VA-API and DRM hardware
+contexts. Use `--@ffmpeg//:enable_vaapi=True` for the contexts alone.
+VA-API is off by default for both bare and `with_defaults/` targets.
+The build uses the BCR `libva` and `libdrm`
+modules. At runtime, the process needs access to a render node such as
+`/dev/dri/renderD128` and a compatible VA driver.
+
+To export a decoded `AV_PIX_FMT_VAAPI` frame, set the destination frame's
+format to `AV_PIX_FMT_DRM_PRIME` and call `av_hwframe_map` with
+`AV_HWFRAME_MAP_READ | AV_HWFRAME_MAP_DIRECT`. On success, `data[0]` points
+to an `AVDRMFrameDescriptor`. Use the object indices, modifiers, offsets
+and pitches for each plane. Keep the mapped frame alive until the consumer
+finishes using the surface. Export support depends on the driver.
+
 ### Install tree
 
 For consumers that need FFmpeg as files on disk instead of Bazel `cc_library`
@@ -111,7 +134,7 @@ independently.
 | BCR module | Flags (after `--@ffmpeg//:`) |
 | ---------- | ------------------------- |
 | `codec2@1.2.0` | `enable_libcodec2_decoder`, `enable_libcodec2_encoder` |
-| `dav1d@1.5.4` | `enable_libdav1d_decoder` |
+| `dav1d@1.5.4` (`1.5.4.bcr.1` from FFmpeg `9.0.1.beta.bcr.7`) | `enable_libdav1d_decoder` |
 | `gsm@1.0.24` | `enable_libgsm_decoder`, `enable_libgsm_encoder`, `enable_libgsm_ms_decoder`, `enable_libgsm_ms_encoder` |
 | `lame@4.0` | `enable_libmp3lame_encoder` |
 | `libjxl@0.12.0.bcr.1` | `enable_libjxl_decoder`, `enable_libjxl_encoder`, `enable_libjxl_anim_decoder`, `enable_libjxl_anim_encoder` |
