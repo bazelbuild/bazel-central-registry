@@ -270,6 +270,15 @@ selects.config_setting_group(
     ],
 )
 
+# clang / gcc driving the MinGW target: Windows without an MSVC-style driver.
+selects.config_setting_group(
+    name = "_windows_gcc_like",
+    match_all = [
+        "@platforms//os:windows",
+        ":_gcc_like",
+    ],
+)
+
 selects.config_setting_group(
     name = "_x86_64_msvc_like",
     match_all = [
@@ -1170,12 +1179,18 @@ cc_library(
     # `local_defines`/`defines`. Symbol names match upstream meson
     # exactly (`WINDOWS`, not `_WINDOWS`).
     #
-    # The `/D` spelling is only understood by MSVC-style drivers, so the
-    # select is keyed on the compiler alone (an `@platforms//os:windows` key
-    # beside the compiler keys would match the same configuration twice).
-    # clang / gcc driving the MinGW target get the same names through
-    # `defines` and `local_defines` below.
+    # The `/D` spelling is only understood by MSVC-style drivers; clang / gcc
+    # driving the MinGW target take `-D`. Every key names a compiler, so no
+    # two of them match the same configuration.
     copts = select({
+        ":_windows_gcc_like": [
+            "-DWIN32",
+            "-DWINDOWS",
+            "-D__WIN32__",
+            "-D__WINDOWS__",
+            "-D_CRT_SECURE_NO_DEPRECATE",
+            "-D_CRT_NONSTDC_NO_DEPRECATE",
+        ],
         "@rules_cc//cc/compiler:clang-cl": [
             "/DWIN32",
             "/DWINDOWS",
@@ -1210,10 +1225,6 @@ cc_library(
         "FRONTEND",
     ] + select({
         "@platforms//os:linux": ["_GNU_SOURCE"],
-        "@platforms//os:windows": [
-            "_CRT_NONSTDC_NO_DEPRECATE",
-            "_CRT_SECURE_NO_DEPRECATE",
-        ],
         "//conditions:default": [],
     }),
     visibility = ["//visibility:public"],
