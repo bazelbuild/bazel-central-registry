@@ -387,6 +387,21 @@ _AVFORMAT_PROTOCOL_CONFIG_COPTS = component_config_copts(COMPONENT_TYPES["protoc
     for lib in _LIBRARY_FLAGS
 ]
 
+# VideoToolbox is available by default on macOS, but hermetic SDKs can omit
+# Apple framework headers and libraries. This switch gates its source and
+# link requirements without changing the platform-default behavior.
+bool_flag(
+    name = "enable_videotoolbox",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "enable_videotoolbox_is_true",
+    flag_values = {"//:enable_videotoolbox": "True"},
+    visibility = ["//visibility:public"],
+)
+
 # VA-API can be used on its own by avutil or by any VA-API decoder.
 selects.config_setting_group(
     name = "vaapi_is_used",
@@ -898,6 +913,9 @@ _AVUTIL_SRCS = [
     "libavutil/video_hint.c",
     "libavutil/film_grain_params.c",
 ] + select({
+    ":avutil_videotoolbox_on_macos": ["libavutil/hwcontext_videotoolbox.c"],
+    "//conditions:default": [],
+}) + select({
     "//:avutil_float2half_is_used": ["libavutil/float2half.c"],
     "//conditions:default": [],
 })
@@ -959,7 +977,10 @@ cc_variant_library(
         ":gen_avconfig_h",
         ":gen_ffversion_h",
     ] + _AVUTIL_PUBLIC_HDRS,
-    copts = _FFMPEG_COPTS,
+    copts = _FFMPEG_COPTS + select({
+        "//:enable_videotoolbox_is_true": ["-DFFMPEG_BAZEL_FLAG_VIDEOTOOLBOX=1"],
+        "//conditions:default": ["-DFFMPEG_BAZEL_FLAG_VIDEOTOOLBOX=0"],
+    }),
     implementation_deps = [
         ":avutil_private_hdrs",
         ":config_internal",
@@ -991,6 +1012,13 @@ cc_variant_library(
             "-DEFAULTLIB:crypt32.lib",
             "-DEFAULTLIB:user32.lib",
             "-DEFAULTLIB:ws2_32.lib",
+        ],
+        "//conditions:default": [],
+    }) + select({
+        ":avutil_videotoolbox_on_macos": [
+            "-framework CoreMedia",
+            "-framework CoreVideo",
+            "-framework VideoToolbox",
         ],
         "//conditions:default": [],
     }),
@@ -1595,6 +1623,14 @@ selects.config_setting_group(
     ],
 )
 
+selects.config_setting_group(
+    name = "avutil_videotoolbox_on_macos",
+    match_all = [
+        "//:enable_videotoolbox_is_true",
+        "@platforms//os:macos",
+    ],
+)
+
 objc_library(
     name = "avfilter_coreimage_objc",
     srcs = [
@@ -1607,6 +1643,10 @@ objc_library(
     hdrs = _AVFILTER_PUBLIC_HDRS,
     copts = _FFMPEG_COPTS + ["-fno-objc-arc"],
     includes = ["libavfilter"],
+    linkopts = select({
+        "@platforms//os:macos": ["-framework", "AppKit", "-framework", "CoreImage"],
+        "//conditions:default": [],
+    }),
     tags = ["manual"],
     deps = [
         ":avfilter_private_hdrs",
@@ -1739,6 +1779,10 @@ objc_library(
     ],
     hdrs = _AVDEVICE_PUBLIC_HDRS,
     copts = _FFMPEG_COPTS + ["-fno-objc-arc"],
+    linkopts = select({
+        "@platforms//os:macos": ["-framework", "AudioToolbox"],
+        "//conditions:default": [],
+    }),
     tags = ["manual"],
     deps = [
         ":avdevice_private_hdrs",
@@ -1758,6 +1802,14 @@ objc_library(
     ],
     hdrs = _AVDEVICE_PUBLIC_HDRS,
     copts = _FFMPEG_COPTS + ["-fno-objc-arc"],
+    linkopts = select({
+        "@platforms//os:macos": [
+            "-framework", "AVFoundation",
+            "-framework", "CoreMedia",
+            "-framework", "CoreVideo",
+        ],
+        "//conditions:default": [],
+    }),
     tags = ["manual"],
     deps = [
         ":avdevice_private_hdrs",
