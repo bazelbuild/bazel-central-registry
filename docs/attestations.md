@@ -17,7 +17,7 @@ Its format looks like this:
 ```
 {
   "mediaType": "application/vnd.build.bazel.registry.attestation+json;version=1.0.0",
-  "attestations" {
+  "attestations": {
     "source.json": {
       "url": "https://github.com/some-org/some-repo/releases/download/v1.0.0/source.json.intoto.jsonl",
       "integrity": "sha256-NylZt7S5lfmT0VjMvzXwafpjIqoaWDkgaml5VrmdW/A=",
