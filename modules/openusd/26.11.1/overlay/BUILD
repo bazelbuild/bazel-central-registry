@@ -2,7 +2,6 @@ load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@cmake_configure_file//:cmake_configure_file.bzl", "cmake_configure_file")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
-load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_license//rules:license.bzl", "license")
 load(":utils.bzl", "openusd_package_srcs", "package_local_defines")
 
@@ -184,7 +183,7 @@ OPENUSD_PACKAGE_EXTRA_SRCS = {
 OPENUSD_PACKAGE_EXTRA_DEPS = {
     # On macOS, arch gets its temporary directory from Foundation.
     "arch": select({
-        "@platforms//os:macos": [":arch_darwin_objc"],
+        "@platforms//os:macos": [":arch_darwin"],
         "//conditions:default": [],
     }),
 }
@@ -245,16 +244,25 @@ cc_library(
     strip_include_prefix = "pxr",
 )
 
-# The only Objective-C++ source in the libraries built here. It is compiled
-# without ARC, as upstream's CMake build does: it returns a pointer into an
-# autoreleased string, which ARC could release before the caller copies it.
-objc_library(
-    name = "arch_darwin_objc",
-    copts = COMMON_CXXOPTS,
-    non_arc_srcs = ["pxr/base/arch/darwin.mm"],
-    sdk_frameworks = ["Foundation"],
-    # Only builds with an Apple toolchain, so keep it out of wildcard builds.
-    tags = ["manual"],
+# The only Objective-C++ source in the libraries built here. cc_library does not
+# accept .mm files, and objc_library needs apple_support's toolchain, which
+# Bazel 7 does not select unless the root module depends on apple_support. So
+# compile a renamed copy as Objective-C++, which works with any macOS toolchain.
+copy_file(
+    name = "arch_darwin_src",
+    src = "pxr/base/arch/darwin.mm",
+    out = "pxr/base/arch/darwin_objcxx.cpp",
+    visibility = ["//visibility:private"],
+)
+
+# Compiled without ARC, as upstream's CMake build does: it returns a pointer into
+# an autoreleased string, which ARC could release before the caller copies it.
+cc_library(
+    name = "arch_darwin",
+    srcs = [":arch_darwin_src"],
+    cxxopts = COMMON_CXXOPTS + ["-xobjective-c++"],
+    linkopts = ["-framework Foundation"],
+    target_compatible_with = ["@platforms//os:macos"],
     visibility = ["//visibility:private"],
     deps = [
         ":headers",
