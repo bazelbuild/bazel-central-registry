@@ -1,0 +1,192 @@
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc_autoconf//autoconf:autoconf_hdr.bzl", "autoconf_hdr")
+
+# Excerpted from ldap_queue.h lines 16-50.
+license(
+    name = "queue_license",
+    kind = "@package_metadata//licenses/spdx:BSD-4-Clause-UC",
+    text = "LICENSE.queue",
+)
+
+# ldap_queue.h adapts FreeBSD's queue.h and states no upstream version: its 8.5 and 1.32.2.5 are
+# file revisions.
+package_metadata(
+    name = "queue_metadata",
+    attributes = [":queue_license"],
+    purl = "pkg:github/freebsd/freebsd-src#sys/sys/queue.h",
+)
+
+filegroup(
+    name = "queue_headers",
+    srcs = ["ldap_queue.h"],
+    applicable_licenses = [
+        ":queue_metadata",
+        "//:package_metadata",
+    ],
+)
+
+# Outside :internal_hdrs so that only liblutil, whose sha1.c and passwd.c include it, carries its
+# metadata.
+cc_library(
+    name = "sha1_headers",
+    hdrs = ["lutil_sha1.h"],
+    applicable_licenses = [
+        "//:package_metadata",
+        "//libraries/liblutil:sha1_metadata",
+    ],
+    visibility = ["//libraries/liblutil:__pkg__"],
+    deps = [":internal_hdrs"],
+)
+
+filegroup(
+    name = "novell_headers",
+    srcs = ["ldap_utf8.h"],
+    applicable_licenses = [
+        "//build:novell_metadata",
+        "//:package_metadata",
+    ],
+    visibility = ["//libraries/libldap:__pkg__"],
+)
+
+exports_files(
+    [
+        "lber.h",
+        "ldap_cdefs.h",
+    ],
+    visibility = ["//libraries/liblber:__pkg__"],
+)
+
+exports_files(
+    [
+        "ldap.h",
+        "ldap_schema.h",
+        "ldif.h",
+        "openldap.h",
+    ],
+    visibility = ["//libraries/libldap:__pkg__"],
+)
+
+# The UCRT has no strcasecmp or strncasecmp, which upstream calls unconditionally (configure does
+# not check for them). PHP's OpenLDAP build for MSVC maps them to _stricmp and _strnicmp at the
+# same place in portable.hin:
+# https://github.com/winlibs/openldap/commit/cf113260036927d2e00b2b8a7bc26dbe12b2ec59
+_MSVC_STRCASECMP = {
+    "#define RETSIGTYPE void\n": "\n".join([
+        "#define RETSIGTYPE void",
+        "",
+        "#define strncasecmp _strnicmp",
+        "#define strcasecmp _stricmp",
+        "",
+    ]),
+}
+
+autoconf_hdr(
+    name = "portable_h",
+    out = "portable.h",
+    substitutions = select({
+        "@rules_cc//cc/compiler:clang-cl": _MSVC_STRCASECMP,
+        "@rules_cc//cc/compiler:msvc-cl": _MSVC_STRCASECMP,
+        "//conditions:default": {},
+    }),
+    template = "portable.hin",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//:configure",
+    ],
+)
+
+autoconf_hdr(
+    name = "lber_types_h",
+    out = "lber_types.h",
+    template = "lber_types.hin",
+    visibility = ["//:__subpackages__"],
+    deps = ["//:configure"],
+)
+
+autoconf_hdr(
+    name = "ldap_features_h",
+    out = "ldap_features.h",
+    template = "ldap_features.hin",
+    visibility = ["//:__subpackages__"],
+    deps = ["//:configure"],
+)
+
+# include/Makefile's sed, with configure's default directories: --prefix=/usr/local and
+# --with-subdir=openldap. top.mk never sets localedir, so LDAP_LOCALEDIR is empty.
+autoconf_hdr(
+    name = "ldap_config_h",
+    out = "ldap_config.h",
+    substitutions = {
+        "%BINDIR%": "/usr/local/bin",
+        "%DATADIR%": "/usr/local/share/openldap",
+        "%LIBEXECDIR%": "/usr/local/libexec",
+        "%LOCALEDIR%": "",
+        "%MODULEDIR%": "/usr/local/libexec/openldap",
+        "%RUNDIR%": "/usr/local/var",
+        "%SBINDIR%": "/usr/local/sbin",
+        "%SYSCONFDIR%": "/usr/local/etc/openldap",
+    },
+    template = "ldap_config.hin",
+    visibility = ["//:__subpackages__"],
+)
+
+# The headers the sources reach here through build/top.mk's LDAP_INCPATH (-I to this directory).
+cc_library(
+    name = "internal_hdrs",
+    hdrs = [
+        "ac/assert.h",
+        "ac/bytes.h",
+        "ac/ctype.h",
+        "ac/dirent.h",
+        "ac/errno.h",
+        "ac/fdset.h",
+        "ac/localize.h",
+        "ac/param.h",
+        "ac/signal.h",
+        "ac/socket.h",
+        "ac/stdarg.h",
+        "ac/stdlib.h",
+        "ac/string.h",
+        "ac/syslog.h",
+        "ac/termios.h",
+        "ac/time.h",
+        "ac/unistd.h",
+        "getopt-compat.h",
+        "lber.h",
+        "lber_pvt.h",
+        "ldap.h",
+        "ldap_avl.h",
+        "ldap_cdefs.h",
+        "ldap_defaults.h",
+        "ldap_int_thread.h",
+        "ldap_log.h",
+        "ldap_pvt.h",
+        "ldap_pvt_thread.h",
+        "ldap_pvt_uc.h",
+        "ldap_rq.h",
+        "lutil.h",
+        "lutil_hash.h",
+        "lutil_ldap.h",
+        "lutil_lockf.h",
+        "lutil_md5.h",
+        "lutil_meter.h",
+        "openldap.h",
+        ":lber_types_h",
+        ":ldap_config_h",
+        ":ldap_features_h",
+        ":portable_h",
+        ":queue_headers",
+    ],
+    includes = ["."],
+    visibility = [
+        "//clients/tools:__pkg__",
+        "//libraries/liblber:__pkg__",
+        "//libraries/libldap:__pkg__",
+        "//libraries/liblutil:__pkg__",
+    ],
+    # ldap_pvt_uc.h includes ucdata.h as "../libraries/liblunicode/ucdata/ucdata.h", a path
+    # relative to this directory.
+    deps = ["//libraries/liblunicode:ucdata"],
+)
