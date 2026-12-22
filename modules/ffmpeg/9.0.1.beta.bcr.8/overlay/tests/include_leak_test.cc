@@ -42,8 +42,12 @@ extern "C" {
 #error "libswresample/ is on the include path of consumers"
 #endif
 
-// Private headers must not be reachable at all.
-#if __has_include(<libavutil/internal.h>)
+// Private headers must not be reachable at all. Not checked with MSVC: Bazel
+// puts the root of every dependency's repository on the quote include path,
+// which MSVC also searches for <> includes, so libavutil/internal.h is always
+// reachable there. Nothing in ffmpeg's source root shadows a standard header
+// now that the VERSION file is removed.
+#if !defined(_MSC_VER) && __has_include(<libavutil/internal.h>)
 #error "ffmpeg's private headers are visible to consumers"
 #endif
 
