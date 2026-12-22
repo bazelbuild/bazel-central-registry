@@ -1,0 +1,411 @@
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc_autoconf//autoconf:autoconf.bzl", "autoconf")
+load("@rules_cc_autoconf//autoconf:autoconf_package_info.bzl", "autoconf_package_info")
+load("@rules_cc_autoconf//autoconf:checks.bzl", "checks", "macros", "utils")
+
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:MIT",
+    text = "COPYING",
+    visibility = ["//visibility:public"],
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = purl.bazel(
+        module_name(),
+        module_version(),
+    ),
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "weak_backtrace",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+# On x86_64, libunwind compiled by GCC with this flag and without optimization, then linked into a
+# shared object by gold (a dynamically linked cc_test at fastbuild, a cc_shared_library), crashes when
+# unwinding: gold places the per-thread cache on top of libunwind's other thread-local variables.
+# bfd, lld and -O2 builds are unaffected.
+bool_flag(
+    name = "per_thread_cache",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+string_flag(
+    name = "debug_frame",
+    # --enable-debug-frame. auto is configure's default for each CPU: yes on aarch64, no on x86_64.
+    build_setting_default = "auto",
+    values = [
+        "auto",
+        "no",
+        "yes",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "block_signals",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "conservative_checks",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "minidebuginfo",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "zlibdebuginfo",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "libunwind",
+    actual = ":unwind",
+    visibility = ["//visibility:public"],
+)
+
+# The local API: what <libunwind.h> declares where UNW_LOCAL_ONLY is defined. Sources that unwind
+# without defining it call the generic API, which is in :unwind-generic.
+alias(
+    name = "unwind",
+    actual = "//src:unwind",
+    visibility = ["//visibility:public"],
+)
+
+# The generic API, for local and remote unwinding. It brings :unwind with it, so depend on this one
+# alone. As upstream's do, the two libraries share some objects: a cc_shared_library with both in its
+# deps fails to link, with duplicate symbols.
+alias(
+    name = "unwind-generic",
+    actual = "//src:unwind-generic",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "unwind-coredump",
+    actual = "//src:unwind-coredump",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "unwind-ptrace",
+    actual = "//src:unwind-ptrace",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "unwind-setjmp",
+    actual = "//src:unwind-setjmp",
+    visibility = ["//visibility:public"],
+)
+
+# The labels 1.8.1 and 1.8.3 gave these libraries, kept for one release so that a build that
+# upgrades to this version through another dependency keeps building.
+alias(
+    name = "libunwind_coredump",
+    actual = ":unwind-coredump",
+    deprecation = "Renamed to @libunwind//:unwind-coredump. This alias will be removed in libunwind 1.10.",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "libunwind_ptrace",
+    actual = ":unwind-ptrace",
+    deprecation = "Renamed to @libunwind//:unwind-ptrace. This alias will be removed in libunwind 1.10.",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "libunwind_setjmp",
+    actual = ":unwind-setjmp",
+    deprecation = "Renamed to @libunwind//:unwind-setjmp. This alias will be removed in libunwind 1.10.",
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "debug",
+    values = {"compilation_mode": "dbg"},
+    visibility = ["//include:__pkg__"],
+)
+
+config_setting(
+    name = "weak_backtrace_on",
+    flag_values = {":weak_backtrace": "true"},
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
+    name = "per_thread_cache_on",
+    flag_values = {":per_thread_cache": "true"},
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
+    name = "debug_frame_yes",
+    flag_values = {":debug_frame": "yes"},
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
+    name = "debug_frame_auto_aarch64",
+    constraint_values = ["@platforms//cpu:aarch64"],
+    flag_values = {":debug_frame": "auto"},
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
+    name = "block_signals_on",
+    flag_values = {":block_signals": "true"},
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
+    name = "conservative_checks_on",
+    flag_values = {":conservative_checks": "true"},
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
+    name = "minidebuginfo_on",
+    flag_values = {":minidebuginfo": "true"},
+    visibility = ["//src:__pkg__"],
+)
+
+config_setting(
+    name = "zlibdebuginfo_on",
+    flag_values = {":zlibdebuginfo": "true"},
+    visibility = ["//src:__pkg__"],
+)
+
+autoconf_package_info(
+    name = "package_info",
+    aliases = {
+        "PACKAGE": "PACKAGE_TARNAME",
+        "VERSION": "PACKAGE_VERSION",
+    },
+    module_bazel = "MODULE.bazel",
+    package_bugreport = "https://github.com/libunwind/libunwind",
+    strip_bcr_version = True,
+)
+
+_VERSION = module_version().split(".bcr.")[0].split(".")
+
+# configure.ac adds -D_GNU_SOURCE to CPPFLAGS after AC_CHECK_SIZEOF(off_t) and AC_CHECK_HEADERS, so
+# these probes run without it.
+autoconf(
+    name = "headers",
+    checks = [
+        checks.AC_CHECK_SIZEOF(
+            "off_t",
+            define = "SIZEOF_OFF_T",
+        ),
+    ] + macros.AC_CHECK_HEADERS(
+        # configure.ac's list, less unistd.h and signal.h: no source reads their HAVE_ keys.
+        [
+            "asm/ptrace_offsets.h",
+            "asm/ptrace.h",
+            "asm/vsyscall.h",
+            "endian.h",
+            "sys/endian.h",
+            "sys/param.h",
+            "execinfo.h",
+            "ia64intrin.h",
+            "sys/uc_access.h",
+            "sys/types.h",
+            "sys/procfs.h",
+            "sys/ptrace.h",
+            "sys/syscall.h",
+            "byteswap.h",
+            "elf.h",
+            "sys/elf.h",
+            "link.h",
+            "sys/link.h",
+        ],
+        includes = [utils.AC_INCLUDES_DEFAULT],
+    ),
+    target_compatible_with = ["@platforms//os:linux"] + select({
+        "@platforms//cpu:aarch64": [],
+        "@platforms//cpu:x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+autoconf(
+    name = "configure",
+    checks = macros.AC_CHECK_MEMBERS(
+        ["struct dl_phdr_info.dlpi_subs"],
+        includes = ["#include <link.h>"],
+    ) + macros.AC_CHECK_TYPES(
+        [
+            "struct elf_prstatus",
+            "struct prstatus",
+            "procfs_status",
+            "elf_fpregset_t",
+        ],
+        compile_defines = ["HAVE_SYS_PROCFS_H"],
+        includes = [
+            utils.AC_INCLUDES_DEFAULT,
+            "#if HAVE_SYS_PROCFS_H\n# include <sys/procfs.h>\n#endif",
+        ],
+    ) + macros.AC_CHECK_FUNCS(
+        # configure.ac's list, less mincore: no source reads HAVE_MINCORE.
+        [
+            "dl_iterate_phdr",
+            "dl_phdr_removals_counter",
+            "dlmodinfo",
+            "getunwind",
+            "ttrace",
+            "pipe2",
+            "sigaltstack",
+            "execvpe",
+        ],
+    ) + macros.AC_CHECK_DECLS(
+        [
+            "PTRACE_POKEUSER",
+            "PTRACE_POKEDATA",
+            "PTRACE_SETREGSET",
+            "PTRACE_TRACEME",
+            "PTRACE_CONT",
+            "PTRACE_SINGLESTEP",
+            "PTRACE_SYSCALL",
+            "PT_IO",
+            "PT_GETREGS",
+            "PT_GETFPREGS",
+            "PT_CONTINUE",
+            "PT_TRACE_ME",
+            "PT_STEP",
+            "PT_SYSCALL",
+        ],
+        compile_defines = ["HAVE_SYS_TYPES_H"],
+        includes = [
+            utils.AC_INCLUDES_DEFAULT,
+            "#if HAVE_SYS_TYPES_H\n#include <sys/types.h>\n#endif",
+            "#include <sys/ptrace.h>",
+        ],
+        # configure checks these only when it builds libunwind-ptrace, which it does wherever it
+        # finds sys/ptrace.h.
+        requires = ["HAVE_SYS_PTRACE_H"],
+    ) + select({
+        ":weak_backtrace_on": [checks.AC_DEFINE("CONFIG_WEAK_BACKTRACE")],
+        "//conditions:default": [],
+    }) + select({
+        ":per_thread_cache_on": [checks.AC_DEFINE("HAVE___CACHE_PER_THREAD")],
+        "//conditions:default": [],
+    }) + select({
+        ":debug_frame_auto_aarch64": [checks.AC_DEFINE("CONFIG_DEBUG_FRAME", "")],
+        ":debug_frame_yes": [checks.AC_DEFINE("CONFIG_DEBUG_FRAME", "")],
+        "//conditions:default": [],
+    }) + select({
+        ":block_signals_on": [checks.AC_DEFINE("CONFIG_BLOCK_SIGNALS", "")],
+        "//conditions:default": [],
+    }) + select({
+        ":conservative_checks_on": [checks.AC_DEFINE("CONSERVATIVE_CHECKS")],
+        "//conditions:default": [],
+    }) + [
+        checks.AC_TRY_LINK(
+            name = "have__builtin___clear_cache",
+            code = utils.AC_LANG_PROGRAM([], "__builtin___clear_cache(0, 0);"),
+            define = "HAVE__BUILTIN___CLEAR_CACHE",
+        ),
+        checks.AC_TRY_LINK(
+            name = "have__builtin_unreachable",
+            code = utils.AC_LANG_PROGRAM([], "__builtin_unreachable();"),
+            define = "HAVE__BUILTIN_UNREACHABLE",
+        ),
+        checks.AC_SUBST(
+            "PKG_MAJOR",
+            _VERSION[0],
+        ),
+        checks.AC_SUBST(
+            "PKG_MINOR",
+            _VERSION[1],
+        ),
+        checks.AC_SUBST(
+            "PKG_EXTRA",
+            _VERSION[2],
+        ),
+    ] + select({
+        "@platforms//cpu:aarch64": [checks.AC_SUBST("arch", "aarch64")],
+        "@platforms//cpu:x86_64": [checks.AC_SUBST("arch", "x86_64")],
+    }),
+    copts = ["-D_GNU_SOURCE"],
+    target_compatible_with = select({
+        "@platforms//cpu:aarch64": [],
+        "@platforms//cpu:x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    visibility = ["//include:__pkg__"],
+    deps = [
+        ":headers",
+        ":package_info",
+    ],
+)
+
+autoconf(
+    name = "minidebuginfo_checks",
+    cc_deps = select({
+        ":minidebuginfo_on": ["@xz//:lzma"],
+        "//conditions:default": [],
+    }),
+    checks = select({
+        ":minidebuginfo_on": [
+            checks.AC_TRY_LINK(
+                name = "ac_cv_lib_lzma_lzma_mf_is_supported",
+                code = utils.AC_LANG_FUNC_LINK_TRY("lzma_mf_is_supported"),
+                define = "HAVE_LZMA",
+                error = "liblzma not found",
+            ),
+        ],
+        "//conditions:default": [],
+    }),
+    copts = ["-D_GNU_SOURCE"],
+    target_compatible_with = ["@platforms//os:linux"] + select({
+        "@platforms//cpu:aarch64": [],
+        "@platforms//cpu:x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    visibility = ["//include:__pkg__"],
+)
+
+autoconf(
+    name = "zlibdebuginfo_checks",
+    cc_deps = select({
+        ":zlibdebuginfo_on": ["@zlib"],
+        "//conditions:default": [],
+    }),
+    checks = select({
+        ":zlibdebuginfo_on": [
+            checks.AC_TRY_LINK(
+                name = "ac_cv_lib_z_uncompress",
+                code = utils.AC_LANG_FUNC_LINK_TRY("uncompress"),
+                define = "HAVE_ZLIB",
+                error = "libz not found",
+            ),
+        ],
+        "//conditions:default": [],
+    }),
+    copts = ["-D_GNU_SOURCE"],
+    target_compatible_with = ["@platforms//os:linux"] + select({
+        "@platforms//cpu:aarch64": [],
+        "@platforms//cpu:x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    visibility = ["//include:__pkg__"],
+)

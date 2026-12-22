@@ -179,6 +179,12 @@ def generate_definitions(source: Path, policy_text: str, policy_version: str) ->
         for component_type, names in types.items()
         for name in names
     }
+    # FFmpeg shares the VC-1 accelerator, but a bare build also needs the
+    # WMV3 decoder itself in codec_list.c.
+    wmv3 = registry.get("wmv3_vaapi_hwaccel")
+    if wmv3 and wmv3.get("select") == ["vc1_vaapi_hwaccel"]:
+        wmv3["select"].append("wmv3_decoder")
+
     extras = set(lists["CONFIG_EXTRA"]) | set(SYNTHETIC_COMPONENTS)
     extra_registry = {name: dependencies.get(name, {}) for name in sorted(extras)}
     overlap = set(registry) & extras

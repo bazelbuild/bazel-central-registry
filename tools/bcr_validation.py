@@ -26,6 +26,7 @@ Validations performed are:
     - If not, we should require BCR maintainer review.
   - Verify the patches and overlay files apply to the source archive.
   - Verify attestations (SLSA provenance / VSA) referenced by attestations.json (if it exists).
+  - Verify no binary files are added or modified compared to main.
 """
 
 import argparse
@@ -45,7 +46,7 @@ import zstandard
 from difflib import unified_diff
 from enum import Enum
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import attestations as attestations_lib
 import slsa
@@ -101,6 +102,11 @@ ATTESTATION_HISTORY_CHECK_OPT_OUT = frozenset(
     ]
 )
 
+# Universal SHA-1 of the empty tree in Git, passed via GIT_ATTR_SOURCE so in-tree
+# .gitattributes files on a PR branch do not override --numstat binary detection
+# on Git >= 2.40 (silently ignored on older Git versions).
+_GIT_EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
 
 def print_collapsed_group(name):
     print("\n\n--- {0}\n\n".format(name))
@@ -126,15 +132,58 @@ def parse_module_versions(registry, check_all, inputs):
     return result
 
 
+_GIT_REPO_ENV_VARS = frozenset(
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+        "GIT_PREFIX",
+    }
+)
+
+
 def apply_patch(work_dir, patch_strip, patch_file):
-    # Requires patch to be installed
-    subprocess.run(
-        ["patch", "--strip", str(patch_strip), "--force", "--fuzz", "0", "--ignore-whitespace", "--input", patch_file],
-        shell=False,
-        check=True,
-        env=os.environ,
-        cwd=work_dir,
+    patch_path = Path(patch_file).resolve()
+    if not patch_path.read_bytes().strip():
+        return
+    # Requires git to be installed
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_REPO_ENV_VARS}
+    env.update(
+        {
+            "GIT_CEILING_DIRECTORIES": str(Path(work_dir).resolve().parent),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+        }
     )
+    with tempfile.TemporaryDirectory() as git_dir:
+        subprocess.run(
+            ["git", "init", "--bare", "-q", "--template=", git_dir],
+            shell=False,
+            check=True,
+            env=env,
+            cwd=git_dir,
+        )
+        env["GIT_DIR"] = git_dir
+        subprocess.run(
+            [
+                "git",
+                "apply",
+                f"-p{patch_strip}",
+                "--ignore-whitespace",
+                "--whitespace=nowarn",
+                "--unidiff-zero",
+                "--",
+                str(patch_path),
+            ],
+            shell=False,
+            check=True,
+            env=env,
+            cwd=work_dir,
+        )
 
 
 def extract_reference(repo_path, path):
@@ -196,7 +245,26 @@ def is_ref_in_original_repo(repo_path, reference) -> bool:
     return not data.get("isSpoofed")
 
 
+def check_https_repo_url(source_repository, source_url):
+    repo = urlsplit(source_repository)
+    parts = urlsplit(source_url)
+    if parts.scheme != repo.scheme or parts.netloc != repo.netloc:
+        return False
+    expected_path = (repo.path or "/").rstrip("/") + "/"
+    if not parts.path.startswith(expected_path):
+        return False
+    suffix = parts.path[len(expected_path) :]
+    # Reject percent-encoding, backslashes, semicolon parameters, and dot-segments in the URL
+    # suffix so servers or proxies cannot traverse outside the repository path prefix.
+    if any(c in suffix for c in ("%", "\\", ";")):
+        return False
+    return all(seg not in (".", "..") for seg in suffix.split("/"))
+
+
 def check_github_url(repo_path, source_url):
+    if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repo_path) or repo_path.lower().endswith(".git"):
+        return False
+
     parts = urlparse(source_url)
     # Avoid potential path manipulations with "../"
     normalized_path = os.path.abspath(parts.path)
@@ -317,20 +385,22 @@ class BcrValidator:
         for source_repository in source_repositories:
             if matched:
                 break
-            repo_type, repo_path = source_repository.split(":")
+            repo_type, sep, repo_path = source_repository.partition(":")
+            if not sep:
+                continue
             if repo_type == "github":
                 matched = check_github_url(repo_path, source_url)
             elif repo_type == "https":
                 repo = urlparse(source_repository)
-                parts = urlparse(source_url)
-                expected_path = repo.path
-                if not expected_path.endswith("/"):
-                    expected_path += "/"
-                matched = (
-                    parts.scheme == repo.scheme
-                    and parts.netloc == repo.netloc
-                    and os.path.abspath(parts.path).startswith(expected_path)
-                )
+                hostname = (repo.hostname or "").rstrip(".")
+                if hostname == "github.com":
+                    matched = check_github_url(repo.path.strip("/"), source_url)
+                elif (
+                    re.fullmatch(r"[a-z0-9.-]+", repo.netloc)
+                    and hostname != "githubusercontent.com"
+                    and not hostname.endswith((".github.com", ".githubusercontent.com"))
+                ):
+                    matched = check_https_repo_url(source_repository, source_url)
         if not matched:
             self.report(
                 BcrValidationResult.FAILED,
@@ -523,7 +593,7 @@ class BcrValidator:
                                 return [v.value for v in k.value.elts if isinstance(v, ast.Constant)]
                     return default
 
-    def verify_module_dot_bazel(self, module_name, version, check_compatibility_level=True):
+    def verify_module_dot_bazel(self, module_name, version):
         source = self.registry.get_source(module_name, version)
         if source.get("type", "archive") != "archive":
             raise BcrValidationException('Module source "type" must be "archive" (the default)')
@@ -630,53 +700,6 @@ class BcrValidator:
                 "Checked in MODULE.bazel version does not match the version of the module directory added.",
             )
 
-        # Check the compatibility_level in MODULE.bazel is monotonically increasing. Also cautiously fail if
-        # it doesn't match the previous version's compatibility_level. Both checks are skippable.
-        if check_compatibility_level:
-            versions = self.registry.get_metadata(module_name)["versions"]
-            versions.sort(key=Version)
-            index = versions.index(version)
-            current_compatibility_level = BcrValidator.extract_attribute_from_module(
-                bcr_module_dot_bazel, "compatibility_level", 0
-            )
-            if index < len(versions) - 1:
-                next_version = versions[index + 1]
-                next_module_dot_bazel = self.registry.get_module_dot_bazel_path(module_name, next_version)
-                next_compatibility_level = BcrValidator.extract_attribute_from_module(
-                    next_module_dot_bazel, "compatibility_level", 0
-                )
-                if current_compatibility_level > next_compatibility_level:
-                    self.report(
-                        BcrValidationResult.FAILED,
-                        f"The new module version {version} has a higher compatibility level than the next version {next_version} ({current_compatibility_level} > {next_compatibility_level}).\n"
-                        + "If this is intentional, please comment on your PR `@bazel-io skip_check compatibility_level`\n"
-                        + "Learn more about when to increase the compatibility level at https://bazel.build/external/faq#incrementing-compatibility-level",
-                    )
-            if index > 0:
-                # Find the most recent non-yanked version before the current one
-                metadata = self.registry.get_metadata(module_name)
-                yanked_versions = metadata.get("yanked_versions", {})
-                previous_version = None
-
-                for i in range(index - 1, -1, -1):
-                    candidate_version = versions[i]
-                    if candidate_version not in yanked_versions:
-                        previous_version = candidate_version
-                        break
-
-                if previous_version is not None:
-                    previous_module_dot_bazel = self.registry.get_module_dot_bazel_path(module_name, previous_version)
-                    previous_compatibility_level = BcrValidator.extract_attribute_from_module(
-                        previous_module_dot_bazel, "compatibility_level", 0
-                    )
-                    if current_compatibility_level != previous_compatibility_level:
-                        self.report(
-                            BcrValidationResult.FAILED,
-                            f"The compatibility_level in the new module version ({current_compatibility_level}) doesn't match the previous version ({previous_compatibility_level}).\n"
-                            + "If this is intentional, please comment on your PR `@bazel-io skip_check compatibility_level`\n"
-                            + "Learn more about when to increase the compatibility level at https://bazel.build/external/faq#incrementing-compatibility-level",
-                        )
-
         # Check that bazel_compatability is sufficient when using "overlay"
         if "overlay" in source:
             current_bazel_compatibility = BcrValidator.extract_attribute_from_module(
@@ -690,6 +713,44 @@ class BcrValidator:
                 )
 
         shutil.rmtree(tmp_dir)
+
+    def verify_compatibility_level_not_added(self, module_name, version):
+        """Fail if compatibility_level is newly set: by a new module, or when the previous version doesn't set it.
+
+        compatibility_level has no effect as of Bazel 8.6.0 and 9.1.0. Existing values are left alone since
+        dropping them would lower the compatibility level for users of older Bazel versions.
+        """
+        module_dot_bazel = self.registry.get_module_dot_bazel_path(module_name, version)
+        current = BcrValidator.extract_attribute_from_module(module_dot_bazel, "compatibility_level")
+        if current is None:
+            self.report(BcrValidationResult.GOOD, "MODULE.bazel doesn't set compatibility_level.")
+            return
+
+        # verify_module_existence reports a version missing from metadata.json without aborting.
+        versions = sorted(set(self.registry.get_metadata(module_name)["versions"]) | {version}, key=Version)
+        index = versions.index(version)
+        if index > 0:
+            previous_version = versions[index - 1]
+            previous_module_dot_bazel = self.registry.get_module_dot_bazel_path(module_name, previous_version)
+            if BcrValidator.extract_attribute_from_module(previous_module_dot_bazel, "compatibility_level") is not None:
+                self.report(
+                    BcrValidationResult.GOOD,
+                    f"compatibility_level is also set by the previous version {previous_version}.",
+                )
+                return
+            reason = f"but the previous version {previous_version} doesn't"
+        else:
+            reason = "but it is the first version of this module"
+
+        self.report(
+            BcrValidationResult.FAILED,
+            f"{module_name}@{version} sets `compatibility_level = {current}`, {reason}.\n"
+            "`compatibility_level` has no effect as of Bazel 8.6.0 and 9.1.0 and shouldn't be added to modules. "
+            "Please remove it from MODULE.bazel (and from overlay/MODULE.bazel, if present). "
+            "You can edit the checked-in MODULE.bazel directly, it doesn't need to match the source archive.\n"
+            "Only if you intentionally want older Bazel versions to enforce it, comment "
+            "`@bazel-io skip_check compatibility_level` on the PR.",
+        )
 
     def check_if_bazel_version_is_set(self, tasks):
         for task_name, task_config in tasks.items():
@@ -748,6 +809,54 @@ class BcrValidator:
                         f"Symlink is not allowed: {full_path}",
                     )
 
+    def _resolve_base_ref(self):
+        for ref in ("refs/remotes/upstream/main", "refs/remotes/origin/main", "refs/heads/main"):
+            result = subprocess.run(
+                ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                cwd=self.registry.root,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if result.returncode == 0:
+                return ref
+        raise BcrValidationException(
+            f"Could not find 'upstream/main', 'origin/main', or 'main' ref to diff against in '{self.registry.root}'."
+        )
+
+    def verify_no_binary_files(self):
+        """Verify no binary files are added or modified compared to main."""
+        base_ref = self._resolve_base_ref()
+        # Git paths are raw bytes on POSIX and `git diff -z` emits them verbatim.
+        # Use PEP 383 `surrogateescape` (https://peps.python.org/pep-0383/) so
+        # non-UTF-8 filename bytes decode losslessly instead of raising
+        # UnicodeDecodeError, then format with `ascii(path)` before printing so
+        # lone surrogates and control characters are safely escaped.
+        try:
+            output = subprocess.check_output(
+                ["git", "diff", f"{base_ref}...HEAD", "--numstat", "--no-renames", "--diff-filter=d", "-z"],
+                cwd=self.registry.root,
+                env={**os.environ, "GIT_ATTR_SOURCE": _GIT_EMPTY_TREE_SHA1},
+                stderr=subprocess.PIPE,
+            ).decode("utf-8", errors="surrogateescape")
+        except subprocess.CalledProcessError as e:
+            stderr = (e.stderr or b"").decode("utf-8", errors="replace").strip()
+            raise BcrValidationException(
+                f"Failed to diff '{base_ref}...HEAD' in '{self.registry.root}': {stderr}"
+            ) from e
+        found_binary = False
+        for entry in output.split("\0"):
+            if not entry:
+                continue
+            added, deleted, path = entry.split("\t", 2)
+            if added == "-" and deleted == "-":
+                found_binary = True
+                self.report(
+                    BcrValidationResult.FAILED,
+                    f"Binary file is not allowed: {ascii(path)}",
+                )
+        if not found_binary:
+            self.report(BcrValidationResult.GOOD, "No binary files detected.")
+
     def validate_module(self, module_name, version, skipped_validations):
         print_expanded_group(f"Validating {module_name}@{version}")
         self.verify_module_existence(module_name, version)
@@ -760,7 +869,9 @@ class BcrValidator:
             self.verify_presubmit_yml_change(module_name, version)
         if "presubmit_task" not in skipped_validations:
             self.validate_presubmit_tasks(module_name, version)
-        self.verify_module_dot_bazel(module_name, version, "compatibility_level" not in skipped_validations)
+        self.verify_module_dot_bazel(module_name, version)
+        if "compatibility_level" not in skipped_validations:
+            self.verify_compatibility_level_not_added(module_name, version)
         if "attestations" not in skipped_validations:
             self.verify_attestations(module_name, version)
 
@@ -926,6 +1037,7 @@ class BcrValidator:
         """General global checks for BCR"""
         self.verify_module_name_conflict()
         self.verify_no_symlinks()
+        self.verify_no_binary_files()
 
     def getValidationReturnCode(self):
         # Calculate the overall return code
@@ -990,6 +1102,7 @@ def main(argv=None):
         + '"presubmit_yml", to bypass the presubmit.yml check; '
         + '"presubmit_task", to bypass the presubmit.yml tasks check; '
         + '"source_repo", to bypass the source repo verification; '
+        + '"compatibility_level", to allow newly setting compatibility_level; '
         + '"attestations", to skip the attestations check. '
         + "This flag can be repeated to skip multiple validations.",
     )

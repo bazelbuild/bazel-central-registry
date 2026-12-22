@@ -1,0 +1,88 @@
+load("@bazel_skylib//lib:selects.bzl", "selects")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc_autoconf//autoconf:autoconf_package_info.bzl", "autoconf_package_info")
+load(":autoconf.bzl", "configure")
+load(":bind.bzl", "bind_library")
+
+configure()
+
+# AC_INIT's version is `4.4.3-P1`; the registry spells it `4.4.3.p1`, which
+# would otherwise reach PACKAGE_VERSION and the `--version` banners.
+autoconf_package_info(
+    name = "package",
+    package_name = "DHCP",
+    aliases = {
+        "PACKAGE": "PACKAGE_TARNAME",
+        "VERSION": "PACKAGE_VERSION",
+    },
+    package_bugreport = "dhcp-users@isc.org",
+    package_tarname = "dhcp",
+    package_version = "4.4.3-P1",
+    visibility = ["//visibility:private"],
+)
+
+# `--enable-paranoia`: chroot/setuid support in `dhcpd`. configure turns it on
+# for `--enable-early-chroot` as well.
+bool_flag(
+    name = "paranoia",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "paranoia_on",
+    flag_values = {":paranoia": "True"},
+    visibility = ["//visibility:private"],
+)
+
+selects.config_setting_group(
+    name = "paranoia_enabled",
+    match_any = [
+        ":early_chroot_enabled",
+        ":paranoia_on",
+    ],
+    visibility = ["//visibility:private"],
+)
+
+# Replaces the generated target with what configure.ac adds to CFLAGS for every compile:
+# -I$(top_srcdir)/includes, so all of includes/ and not only its top directory, and
+# -I$(BINDDIR)/include, the BIND libraries includes/omapip/isclib.h pulls into every source.
+cc_library(
+    name = "config_headers",
+    hdrs = [":config"] + glob(["includes/**/*.h"]),
+    include_prefix = ".",
+    strip_include_prefix = "/",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":bind/dns",
+        ":bind/irs",
+        ":bind/isc",
+        ":bind/isccfg",
+        ":includes",
+    ],
+)
+
+[
+    bind_library(
+        name = "bind/" + name,
+        library = "@bind9//:" + name,
+        visibility = ["//visibility:private"],
+    )
+    for name in [
+        "dns",
+        "irs",
+        "isc",
+        "isccfg",
+    ]
+]
+
+# includes/netinet/ip.h and friends have to shadow libc's. `strip_include_prefix` is `-I` on
+# every Bazel version, where `includes` is `-isystem` before Bazel 9 and can land behind a
+# toolchain's sysroot.
+cc_library(
+    name = "includes",
+    hdrs = [":config"] + glob(["includes/**/*.h"]),
+    strip_include_prefix = "includes",
+    visibility = ["//visibility:private"],
+)
