@@ -1,0 +1,90 @@
+"""tpp_mcp: protoc-gen-mcp, the kiln plugin that turns gRPC services into MCP
+servers, and the mcp.v1 options it reads.
+
+Depend on it with bazel_dep(name = "tpp_mcp", version = "X.Y.Z"):
+
+    @tpp_mcp//protoc-gen-mcp                       the plugin (go_binary)
+    @tpp_mcp//protobuf/mcp/v1:mcppbv1_proto        mcp.v1 options
+    @tpp_mcp//protobuf/mcp/v1:mcppbv1_go_proto     their Go code (package
+                                                   .../mcp/v2/protobuf/mcppbv1)
+
+Formerly the module "mcp", which was never published to the BCR. Its
+version is the release version of the whole repository (the Go module
+github.com/the-protobuf-project/mcp/v2, the binaries and the BSR label).
+"""
+
+module(
+    name = "tpp_mcp",
+    # Stamped before the release tag by scripts/set-version.ts.
+    version = "2.0.3",
+)
+
+bazel_dep(name = "rules_go", version = "0.66.0")
+bazel_dep(name = "gazelle", version = "0.55.0")
+bazel_dep(name = "protobuf", version = "37.0")
+bazel_dep(name = "googleapis", version = "0.0.0-20261020-14a161a9")
+
+# The plugin helpers (@tpp_kiln.abi//go/plugin and the rest), at the version
+# of the kiln that the plugin is tested with.
+bazel_dep(name = "tpp_kiln.abi", version = "0.3.0")
+
+# TEMPORARY: tpp_kiln.abi@0.3.0 is not in the Bazel Central Registry yet
+# (https://github.com/bazelbuild/bazel-central-registry/pull/12519 is open).
+# Remove this override once that pull request merges. An override applies only
+# when this module is the root, so a module that depends on tpp_mcp needs the
+# same override until then, and the BCR presubmit of tpp_mcp cannot pass
+# before #12442 merges. The integrity is the one in that pull request's
+# source.json.
+archive_override(
+    module_name = "tpp_kiln.abi",
+    integrity = "sha256-EUHn4xlY3GebqY85VOsBNqVZ6z32U4lVyedPcXD7Nt4=",
+    strip_prefix = "kiln-abi-0.3.0",
+    urls = ["https://github.com/the-protobuf-project/kiln/releases/download/v0.3.0/kiln-abi-0.3.0.tar.gz"],
+)
+
+# The Go modules that go.mod requires. The kiln helpers come from
+# tpp_kiln.abi, not from here (see the gazelle:resolve lines in
+# protoc-gen-mcp/BUILD.bazel).
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
+go_deps.from_file(go_mod = "//:go.mod")
+use_repo(
+    go_deps,
+    "build_buf_gen_go_bufbuild_protovalidate_protocolbuffers_go",
+    "org_golang_google_protobuf",
+)
+
+# ---------------------------------------------------------------------------
+# Development only: none of this reaches a module that depends on tpp_mcp.
+# ---------------------------------------------------------------------------
+
+bazel_dep(name = "platforms", version = "1.1.0", dev_dependency = True)
+
+go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk", dev_dependency = True)
+go_sdk.download(version = "1.27.5")
+
+# kiln is not in the registry. The tests that need it run the release binary,
+# pinned by the sha256 in the release's SHA256SUMS.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+KILN_VERSION = "0.3.0"
+
+KILN_SHA256 = {
+    "darwin-amd64": "80004fffe88ca4dba20a4a6ecf16d14e601fa6899cd9837cb746d26877494333",
+    "darwin-arm64": "51947b09de84df31d6ac6acd08092c22747ef80a6314dcf898c652c2e03fcef2",
+    "linux-amd64": "8a01554aaa0487ec98bb17f1bebf97e5b183263a739358d1bd10e62eb61cdf09",
+    "linux-arm64": "febca554a9c4d62d34be6b7e8633b5503dc50e2dfcd7b756a427fc793dfae41c",
+}
+
+[
+    http_archive(
+        name = "kiln_" + platform.replace("-", "_"),
+        build_file_content = 'exports_files(["kiln"])',
+        dev_dependency = True,
+        sha256 = sha256,
+        urls = ["https://github.com/the-protobuf-project/kiln/releases/download/v{v}/kiln-v{v}-{p}.tar.gz".format(
+            p = platform,
+            v = KILN_VERSION,
+        )],
+    )
+    for platform, sha256 in KILN_SHA256.items()
+]
