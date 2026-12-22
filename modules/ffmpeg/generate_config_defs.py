@@ -87,12 +87,15 @@ CONFIG_ENABLED = {
 }
 
 CONFIG_DERIVED = {
+    "cuda",
     "dwt",
     "error_resilience",
+    "ffnvcodec",
     "gmp",
     "gplv3",
     "libcodec2",
     "libdav1d",
+    "libdrm",
     "libgsm",
     "libjxl",
     "libjxl_threads",
@@ -113,9 +116,11 @@ CONFIG_DERIVED = {
     "lsp",
     "mbedtls",
     "network",
+    "nvenc",
     "openssl",
     "pixelutils",
     "protocols",
+    "vaapi",
     "version3",
 }
 

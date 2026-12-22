@@ -1,0 +1,84 @@
+matrix:
+  platform:
+    - ubuntu2204
+    - ubuntu2404
+    - ubuntu2404_arm64
+  bazel:
+    - 7.4.0
+    - 8.x
+    - 9.x
+    - rolling
+tasks:
+  verify_targets:
+    name: Verify build targets
+    platform: ${{ platform }}
+    bazel: ${{ bazel }}
+    build_targets:
+      - "@libunwind//:libunwind"
+      - "@libunwind//:unwind-coredump"
+      - "@libunwind//:unwind-generic"
+      - "@libunwind//:unwind-ptrace"
+      - "@libunwind//:unwind-setjmp"
+    test_targets:
+      - "@libunwind//..."
+  # Only this job sets the module's flags to their non-default values. debug_frame's default
+  # resolves to no on x86_64, so yes is the other value here.
+  flags_non_default:
+    name: "Build/test with every flag non-default"
+    platform: ubuntu2404
+    bazel: 9.x
+    build_flags: &flags_non_default
+      - "--compilation_mode=dbg"
+      # A gold defect lays per_thread_cache's local initial-exec TLS over libunwind's other TLS in -O0
+      # shared objects (see overlay/BUILD.bazel); upstream's autotools build with gold at -O0 fails alike.
+      - "--copt=-O2"
+      - "--@libunwind//:block_signals=false"
+      - "--@libunwind//:conservative_checks=false"
+      - "--@libunwind//:debug_frame=yes"
+      - "--@libunwind//:minidebuginfo=false"
+      - "--@libunwind//:per_thread_cache=true"
+      - "--@libunwind//:weak_backtrace=false"
+      - "--@libunwind//:zlibdebuginfo=false"
+    test_flags: *flags_non_default
+    build_targets:
+      - "@libunwind//:libunwind"
+      - "@libunwind//:unwind-coredump"
+      - "@libunwind//:unwind-generic"
+      - "@libunwind//:unwind-ptrace"
+      - "@libunwind//:unwind-setjmp"
+    test_targets:
+      - "@libunwind//..."
+bcr_test_module:
+  module_path: bcr_test
+  matrix:
+    platform:
+      - ubuntu2204
+      - ubuntu2404
+      - ubuntu2404_arm64
+    bazel:
+      - 7.4.0
+      - 8.x
+      - 9.x
+      - rolling
+    musl_platform:
+      - ubuntu2404
+      - ubuntu2404_arm64
+    # The llvm module does not load on Bazel 7.
+    musl_bazel:
+      - 8.x
+      - 9.x
+      - rolling
+  tasks:
+    run_tests:
+      name: Run test module
+      platform: ${{ platform }}
+      bazel: ${{ bazel }}
+      test_targets:
+        - "//..."
+    run_tests_musl:
+      name: Run test module (hermetic llvm, static musl)
+      working_directory: musl
+      platform: ${{ musl_platform }}
+      bazel: ${{ musl_bazel }}
+      test_targets:
+        - "//..."
