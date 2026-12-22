@@ -2,6 +2,7 @@ load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@cmake_configure_file//:cmake_configure_file.bzl", "cmake_configure_file")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_license//rules:license.bzl", "license")
 load(":utils.bzl", "openusd_package_srcs", "package_local_defines")
 
@@ -179,6 +180,15 @@ OPENUSD_PACKAGE_EXTRA_SRCS = {
     ],
 }
 
+# Extra dependencies for individual packages.
+OPENUSD_PACKAGE_EXTRA_DEPS = {
+    # On macOS, arch gets its temporary directory from Foundation.
+    "arch": select({
+        "@platforms//os:macos": [":arch_darwin_objc"],
+        "//conditions:default": [],
+    }),
+}
+
 UPSTREAM_VERSION = module_version().split(".bcr.", 1)[0]
 
 UPSTREAM_VERSION_MAJOR = UPSTREAM_VERSION.split(".")[0]
@@ -235,6 +245,23 @@ cc_library(
     strip_include_prefix = "pxr",
 )
 
+# The only Objective-C++ source in the libraries built here. It is compiled
+# without ARC, as upstream's CMake build does: it returns a pointer into an
+# autoreleased string, which ARC could release before the caller copies it.
+objc_library(
+    name = "arch_darwin_objc",
+    copts = COMMON_CXXOPTS,
+    non_arc_srcs = ["pxr/base/arch/darwin.mm"],
+    sdk_frameworks = ["Foundation"],
+    # Only builds with an Apple toolchain, so keep it out of wildcard builds.
+    tags = ["manual"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":headers",
+        ":pxr_headers",
+    ],
+)
+
 [
     cc_library(
         name = package + "_pkg",
@@ -252,7 +279,7 @@ cc_library(
             ":headers",
             ":pxr_headers",
             "@onetbb//:tbb",
-        ],
+        ] + OPENUSD_PACKAGE_EXTRA_DEPS.get(package, []),
         alwayslink = True,
     )
     for package in OPENUSD_PACKAGES
