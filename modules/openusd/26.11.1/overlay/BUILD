@@ -188,6 +188,17 @@ OPENUSD_PACKAGE_EXTRA_DEPS = {
     }),
 }
 
+# Extra linkopts for individual packages.
+OPENUSD_PACKAGE_EXTRA_LINKOPTS = {
+    # On Linux (glibc < 2.34), arch calls dlopen/dlsym/dlclose/dlerror/dladdr
+    # from libdl, which must be declared on arch_pkg for dynamic linking with
+    # --no-allow-shlib-undefined.
+    "arch": select({
+        "@platforms//os:linux": ["-ldl"],
+        "//conditions:default": [],
+    }),
+}
+
 UPSTREAM_VERSION = module_version().split(".bcr.", 1)[0]
 
 UPSTREAM_VERSION_MAJOR = UPSTREAM_VERSION.split(".")[0]
@@ -282,6 +293,7 @@ cc_library(
         ),
         conlyopts = COMMON_CONLYOPTS,
         cxxopts = COMMON_CXXOPTS,
+        linkopts = OPENUSD_PACKAGE_EXTRA_LINKOPTS.get(package, []),
         local_defines = package_local_defines(package, COMMON_LOCAL_DEFINES),
         deps = [
             ":headers",
