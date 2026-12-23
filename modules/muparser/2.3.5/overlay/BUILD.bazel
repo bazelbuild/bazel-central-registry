@@ -1,0 +1,66 @@
+# Bazel build of muParser as upstream's CMakeLists.txt builds it with
+# BUILD_SHARED_LIBS=OFF and ENABLE_OPENMP=OFF: a static library (MUPARSER_STATIC
+# for consumers) that includes the C API of muParserDLL.cpp (MUPARSER_DLL).
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+package(default_package_metadata = [":package_metadata"])
+
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:BSD-2-Clause",
+    text = "LICENSE",
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = purl.bazel(
+        module_name(),
+        module_version(),
+    ),
+    visibility = ["//visibility:public"],
+)
+
+exports_files(["LICENSE"])
+
+# The sources and headers on their own, so that the test module (test/) can
+# also build the library with wide characters (_UNICODE), as upstream's CI
+# configures it.
+filegroup(
+    name = "srcs",
+    srcs = glob(["src/*.cpp"]),
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "headers",
+    hdrs = glob(["include/*.h"]),
+    includes = ["include"],
+    visibility = ["//visibility:public"],
+)
+
+# Upstream's samples (ENABLE_SAMPLES), which the test module builds.
+exports_files(
+    [
+        "samples/example1/example1.cpp",
+        "samples/example2/example2.c",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "muparser",
+    srcs = [":srcs"],
+    hdrs = glob(["include/*.h"]),
+    defines = ["MUPARSER_STATIC"],
+    includes = ["include"],
+    local_defines = ["MUPARSER_DLL"] + select({
+        # muParserDLL.cpp includes <windows.h>; upstream defines NOMINMAX for MSVC.
+        "@platforms//os:windows": ["NOMINMAX"],
+        "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
+)
