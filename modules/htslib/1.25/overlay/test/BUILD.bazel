@@ -1,0 +1,652 @@
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+# Smoke tests of the four programs: commands from upstream's suites, cited on each, run on
+# upstream's test data and compared with the output upstream expects, as the harness that runs each
+# compares it (staging_launcher.c's --expect, --cmp and --sed-cmp). The check target runs test.pl at
+# Makefile:725 and 727.
+
+# test.pl:38, test_bgzip's round trip (test.pl:467-486): compress ce.fa with an index,
+# decompress, and cmp with ce.fa.
+cc_test(
+    name = "bgzip_round_trip",
+    size = "small",
+    srcs = ["staging_launcher.c"],
+    args = [
+        "$(rlocationpath ce.fa)",
+        "ce.fa",
+        "--run",
+        "--stdin",
+        "ce.fa",
+        "--stdout",
+        "ce.fa.gz",
+        "$(rlocationpath //:bgzip)",
+        "-i",
+        "-I",
+        "ce.fa.gz.gzi",
+        "--run",
+        "--stdin",
+        "ce.fa.gz",
+        "--cmp",
+        "$(rlocationpath ce.fa)",
+        "$(rlocationpath //:bgzip)",
+        "-d",
+    ],
+    data = [
+        "ce.fa",
+        "//:bgzip",
+    ],
+)
+
+# test.pl:39: the same round trip with -@ 4.
+cc_test(
+    name = "bgzip_round_trip_4_threads",
+    size = "small",
+    srcs = ["staging_launcher.c"],
+    args = [
+        "$(rlocationpath ce.fa)",
+        "ce.fa",
+        "--run",
+        "--stdin",
+        "ce.fa",
+        "--stdout",
+        "ce.fa.gz",
+        "$(rlocationpath //:bgzip)",
+        "-@",
+        "4",
+        "-i",
+        "-I",
+        "ce.fa.gz.gzi",
+        "--run",
+        "--stdin",
+        "ce.fa.gz",
+        "--cmp",
+        "$(rlocationpath ce.fa)",
+        "$(rlocationpath //:bgzip)",
+        "-@",
+        "4",
+        "-d",
+    ],
+    data = [
+        "ce.fa",
+        "//:bgzip",
+    ],
+)
+
+# test.pl:1182-1183, in test_vcf_various, which the check target runs through test.pl (Makefile:725
+# and 727).
+cc_test(
+    name = "htsfile_copy",
+    size = "small",
+    srcs = ["staging_launcher.c"],
+    args = [
+        "$(rlocationpath formatmissing.vcf)",
+        "formatmissing.vcf",
+        "--run",
+        "--expect",
+        "$(rlocationpath formatmissing-out.vcf)",
+        "$(rlocationpath //:htsfile)",
+        "-c",
+        "formatmissing.vcf",
+    ],
+    data = [
+        "formatmissing.vcf",
+        "formatmissing-out.vcf",
+        "//:htsfile",
+    ],
+)
+
+# tabix/tabix.tst:37-39, run as test-tabix.sh runs them from test/tabix, which the check target
+# does (Makefile:716).
+cc_test(
+    name = "tabix_query",
+    size = "small",
+    srcs = ["staging_launcher.c"],
+    args = [
+        "$(rlocationpath tabix/vcf_file.vcf)",
+        "vcf_file.vcf",
+        "--run",
+        "--stdout",
+        "vcf_file.tbi.tmp.vcf.gz",
+        "$(rlocationpath //:bgzip)",
+        "-c",
+        "vcf_file.vcf",
+        "--run",
+        "$(rlocationpath //:tabix)",
+        "-f",
+        "-p",
+        "vcf",
+        "vcf_file.tbi.tmp.vcf.gz",
+        "--run",
+        "--sed-cmp",
+        "$(rlocationpath tabix/vcf_file.1.3000151.out)",
+        "$(rlocationpath //:tabix)",
+        "vcf_file.tbi.tmp.vcf.gz",
+        "1:3000151-3000151",
+    ],
+    data = [
+        "tabix/vcf_file.1.3000151.out",
+        "tabix/vcf_file.vcf",
+        "//:bgzip",
+        "//:tabix",
+    ],
+)
+
+# test.pl:1526, in test_annot_tsv, through run_annot_tsv (test.pl:1518-1520): the files named, then
+# each read from stdin. The check target runs it through test.pl (Makefile:725 and 727).
+cc_test(
+    name = "annot_tsv_overlap",
+    size = "small",
+    srcs = ["staging_launcher.c"],
+    args = [
+        "$(rlocationpath annot-tsv/dst.1.txt)",
+        "dst.1.txt",
+        "$(rlocationpath annot-tsv/src.1.txt)",
+        "src.1.txt",
+        "--run",
+        "--expect",
+        "$(rlocationpath annot-tsv/out.1.1.txt)",
+        "$(rlocationpath //:annot-tsv)",
+        "-f",
+        "smpl:overlap",
+        "--allow-dups",
+        "-s",
+        "src.1.txt",
+        "-t",
+        "dst.1.txt",
+        "--run",
+        "--stdin",
+        "dst.1.txt",
+        "--expect",
+        "$(rlocationpath annot-tsv/out.1.1.txt)",
+        "$(rlocationpath //:annot-tsv)",
+        "-f",
+        "smpl:overlap",
+        "--allow-dups",
+        "-s",
+        "src.1.txt",
+        "--run",
+        "--stdin",
+        "src.1.txt",
+        "--expect",
+        "$(rlocationpath annot-tsv/out.1.1.txt)",
+        "$(rlocationpath //:annot-tsv)",
+        "-f",
+        "smpl:overlap",
+        "--allow-dups",
+        "-t",
+        "dst.1.txt",
+    ],
+    data = [
+        "annot-tsv/dst.1.txt",
+        "annot-tsv/out.1.1.txt",
+        "annot-tsv/src.1.txt",
+        "//:annot-tsv",
+    ],
+)
+
+cc_test(
+    name = "hts_endian",
+    size = "small",
+    srcs = ["hts_endian.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_test(
+    name = "test_alloc",
+    size = "small",
+    srcs = ["test_alloc.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_test(
+    name = "test_expr",
+    size = "small",
+    srcs = ["test_expr.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_test(
+    name = "test_kfunc",
+    size = "small",
+    srcs = ["test_kfunc.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_test(
+    name = "test_khash",
+    size = "small",
+    srcs = ["test_khash.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_test(
+    name = "test_ksort",
+    size = "small",
+    srcs = ["test_ksort.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_test(
+    name = "test_kstring",
+    size = "small",
+    srcs = ["test_kstring.c"],
+    deps = [
+        ":kstring_source",
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_test(
+    name = "test_nibbles",
+    size = "small",
+    srcs = ["test_nibbles.c"],
+    # As the Makefile's check target runs it.
+    args = ["-v"],
+    deps = [
+        "//:config",
+        "//:htslib",
+        "//:internal_hdrs",
+    ],
+)
+
+cc_test(
+    name = "test_str2int",
+    size = "small",
+    srcs = ["test_str2int.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+        "//:internal_hdrs",
+    ],
+)
+
+cc_test(
+    name = "test_time_funcs",
+    size = "small",
+    srcs = ["test_time_funcs.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+        "//:internal_hdrs",
+    ],
+)
+
+cc_test(
+    name = "test-regidx",
+    size = "small",
+    srcs = ["test-regidx.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+        "//:internal_hdrs",
+    ],
+)
+
+# Each test below reads test/... paths and writes beside them, so it runs through
+# staging_launcher.c, from copies of its inputs. The program it runs is the testonly binary beside
+# it, built in the test's own configuration.
+
+cc_test(
+    name = "fieldarith",
+    size = "small",
+    srcs = ["staging_launcher.c"],
+    args = [
+        "$(rlocationpath fieldarith.sam)",
+        "test/fieldarith.sam",
+        "--run",
+        "$(rlocationpath :fieldarith_program)",
+        "test/fieldarith.sam",
+    ],
+    data = [
+        "fieldarith.sam",
+        ":fieldarith_program",
+    ],
+)
+
+cc_binary(
+    name = "fieldarith_program",
+    testonly = True,
+    srcs = ["fieldarith.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_test(
+    name = "hfile",
+    size = "small",
+    srcs = ["staging_launcher.c"],
+    args = [
+        "$(rlocationpath //:vcf.c)",
+        "vcf.c",
+        "$(rlocationpath emptyfile)",
+        "test/emptyfile",
+        "--run",
+        "$(rlocationpath :hfile_program)",
+    ],
+    data = [
+        "emptyfile",
+        ":hfile_program",
+        "//:vcf.c",
+    ],
+)
+
+cc_binary(
+    name = "hfile_program",
+    testonly = True,
+    srcs = ["hfile.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_test(
+    name = "test_bgzf",
+    size = "small",
+    srcs = ["staging_launcher.c"],
+    args = [
+        "$(rlocationpath bgziptest.txt)",
+        "test/bgziptest.txt",
+        "$(rlocationpath bgziptest.txt.gz)",
+        "test/bgziptest.txt.gz",
+        "$(rlocationpath bgziptest.txt.gz.gzi)",
+        "test/bgziptest.txt.gz.gzi",
+        "--run",
+        "$(rlocationpath :test_bgzf_program)",
+        "test/bgziptest.txt",
+    ],
+    data = [
+        "bgziptest.txt",
+        "bgziptest.txt.gz",
+        "bgziptest.txt.gz.gzi",
+        ":test_bgzf_program",
+    ],
+)
+
+cc_binary(
+    name = "test_bgzf_program",
+    testonly = True,
+    srcs = ["test_bgzf.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+        "//:internal_hdrs",
+    ],
+)
+
+cc_test(
+    name = "test-parse-reg",
+    size = "small",
+    srcs = ["staging_launcher.c"],
+    args = [
+        "$(rlocationpath colons.bam)",
+        "test/colons.bam",
+        "$(rlocationpath colons.bam.bai)",
+        "test/colons.bam.bai",
+        "--run",
+        "$(rlocationpath :test-parse-reg_program)",
+        "-t",
+        "test/colons.bam",
+    ],
+    data = [
+        "colons.bam",
+        "colons.bam.bai",
+        ":test-parse-reg_program",
+    ],
+)
+
+cc_binary(
+    name = "test-parse-reg_program",
+    testonly = True,
+    srcs = ["test-parse-reg.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_test(
+    name = "sam",
+    size = "small",
+    srcs = ["staging_launcher.c"],
+    args = [
+        "$(rlocationpath ce.fa)",
+        "test/ce.fa",
+        "$(rlocationpath ce.fa.fai)",
+        "test/ce.fa.fai",
+        "$(rlocationpath emptyfile)",
+        "test/emptyfile",
+        "$(rlocationpath faidx/faidx.fa)",
+        "test/faidx/faidx.fa",
+        "$(rlocationpath faidx/fastqs.fq)",
+        "test/faidx/fastqs.fq",
+        "$(rlocationpath xx#pair.sam)",
+        "test/xx#pair.sam",
+        "$(rlocationpath xx.fa)",
+        "test/xx.fa",
+        "--run",
+        "$(rlocationpath :sam_program)",
+        "test/ce.fa",
+        "test/faidx/faidx.fa",
+        "test/faidx/fastqs.fq",
+    ],
+    data = [
+        "ce.fa",
+        "ce.fa.fai",
+        "emptyfile",
+        "faidx/faidx.fa",
+        "faidx/fastqs.fq",
+        "xx.fa",
+        "xx#pair.sam",
+        ":sam_program",
+    ],
+    # As the Makefile's check target runs it.
+    env = {"REF_PATH": ":"},
+)
+
+cc_binary(
+    name = "sam_program",
+    testonly = True,
+    srcs = ["sam.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_library(
+    name = "kstring_source",
+    textual_hdrs = ["//:klib_srcs"],
+    visibility = ["//visibility:private"],
+)
+
+# Upstream's check target runs the programs below from perl and shell drivers, which would need
+# host tools, so here they only have to compile and link.
+
+cc_binary(
+    name = "test_view",
+    testonly = True,
+    srcs = ["test_view.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+        "//:internal_hdrs",
+        "//cram:internal_hdrs",
+    ],
+)
+
+cc_binary(
+    name = "test_index",
+    testonly = True,
+    srcs = ["test_index.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_binary(
+    name = "test-vcf-api",
+    testonly = True,
+    srcs = ["test-vcf-api.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_binary(
+    name = "test-vcf-sweep",
+    testonly = True,
+    srcs = ["test-vcf-sweep.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_binary(
+    name = "test-bcf-sr",
+    testonly = True,
+    srcs = ["test-bcf-sr.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_binary(
+    name = "test-bcf-translate",
+    testonly = True,
+    srcs = ["test-bcf-translate.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_binary(
+    name = "test_realn",
+    testonly = True,
+    srcs = ["test_realn.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_binary(
+    name = "test_mod",
+    testonly = True,
+    srcs = ["test_mod.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_binary(
+    name = "pileup",
+    testonly = True,
+    srcs = ["pileup.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_binary(
+    name = "pileup_mod",
+    testonly = True,
+    srcs = ["pileup_mod.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_binary(
+    name = "test_faidx",
+    testonly = True,
+    srcs = ["test_faidx.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+cc_binary(
+    name = "test-bcf_set_variant_type",
+    testonly = True,
+    srcs = ["test-bcf_set_variant_type.c"],
+    deps = [
+        ":vcf_source",
+        "//:config",
+        "//:htslib",
+        "//:internal_hdrs",
+    ],
+)
+
+cc_library(
+    name = "vcf_source",
+    textual_hdrs = ["//:vcf.c"],
+    visibility = ["//visibility:private"],
+)
+
+# Upstream builds it, and no check step runs it.
+cc_binary(
+    name = "test_introspection",
+    testonly = True,
+    srcs = ["test_introspection.c"],
+    deps = [
+        "//:config",
+        "//:htslib",
+    ],
+)
+
+# The check target runs it directly, but it starts python3 test/mock_http_server.py, a host tool,
+# so here it only has to compile and link.
+cc_binary(
+    name = "test_hfile_libcurl",
+    testonly = True,
+    srcs = ["test_hfile_libcurl.c"],
+    # It tests the libcurl backend, which the library has only with //:libcurl true.
+    target_compatible_with = select({
+        ":libcurl_off": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        "//:config",
+        "//:htslib",
+        "//:internal_hdrs",
+    ],
+)
+
+config_setting(
+    name = "libcurl_off",
+    flag_values = {"//:libcurl": "false"},
+    visibility = ["//visibility:private"],
+)
