@@ -1,0 +1,472 @@
+"""
+    Bazel build for Intel Open Image Denoise 2.5.1 (CPU device only).
+
+    Mirrors the CMake build with OIDN_STATIC_LIB=ON, OIDN_DEVICE_CPU=ON and all
+    GPU devices (SYCL, CUDA, HIP, Metal) turned off. Since OIDN 2.4 the CPU
+    kernels are written in ISPC, so oneDNN is not needed any more.
+
+    Supported platforms: Linux x86_64, Windows x86_64, macOS x86_64, macOS arm64.
+"""
+
+load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("//bazel:ispc.bzl", "oidn_ispc_library")
+load("//bazel:weights.bzl", "oidn_weights")
+
+package(
+    default_package_metadata = [":package_metadata"],
+    default_visibility = ["//visibility:private"],
+)
+
+exports_files(["LICENSE.txt"])
+
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:Apache-2.0",
+    text = "LICENSE.txt",
+    visibility = ["//visibility:public"],
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = purl.bazel(
+        module_name(),
+        module_version(),
+    ),
+    visibility = ["//visibility:public"],
+)
+
+#-------------------------------------------------------------------------------------
+# Platforms
+#-------------------------------------------------------------------------------------
+
+config_setting(
+    name = "macos_arm64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+    ],
+)
+
+config_setting(
+    name = "macos_x86_64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+config_setting(
+    name = "windows",
+    constraint_values = ["@platforms//os:windows"],
+)
+
+config_setting(
+    name = "linux",
+    constraint_values = ["@platforms//os:linux"],
+)
+
+config_setting(
+    name = "aarch64",
+    constraint_values = ["@platforms//cpu:aarch64"],
+)
+
+# x86_64 on Linux/Windows: AMX/AVX512-FP16 kernels are available (not on Apple)
+config_setting(
+    name = "x86_64_non_apple_linux",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+config_setting(
+    name = "x86_64_non_apple_windows",
+    constraint_values = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+#-------------------------------------------------------------------------------------
+# config.h
+#-------------------------------------------------------------------------------------
+
+expand_template(
+    name = "config_h",
+    out = "include/OpenImageDenoise/config.h",
+    substitutions = {
+        "@OIDN_VERSION_MAJOR@": "2",
+        "@OIDN_VERSION_MINOR@": "5",
+        "@OIDN_VERSION_PATCH@": "1",
+        "@OIDN_VERSION_NUMBER@": "20501",
+        "@OIDN_VERSION_NOTE@": "",
+        "#cmakedefine OIDN_API_NAMESPACE @OIDN_API_NAMESPACE@": "/* #undef OIDN_API_NAMESPACE */",
+        "#cmakedefine OIDN_STATIC_LIB": "#define OIDN_STATIC_LIB",
+        "#cmakedefine OIDN_DEVICE_CPU": "#define OIDN_DEVICE_CPU",
+        "#cmakedefine OIDN_DEVICE_SYCL": "/* #undef OIDN_DEVICE_SYCL */",
+        "#cmakedefine OIDN_DEVICE_CUDA": "/* #undef OIDN_DEVICE_CUDA */",
+        "#cmakedefine OIDN_DEVICE_HIP": "/* #undef OIDN_DEVICE_HIP */",
+        "#cmakedefine OIDN_DEVICE_METAL": "/* #undef OIDN_DEVICE_METAL */",
+        # Also turns "#cmakedefine OIDN_FILTER_RTLIGHTMAP" into "#define OIDN_FILTER_RTLIGHTMAP".
+        # Keys must not contain line endings: the template has CRLF on Windows checkouts.
+        "#cmakedefine OIDN_FILTER_RT": "#define OIDN_FILTER_RT",
+    },
+    template = "include/OpenImageDenoise/config.h.in",
+)
+
+#-------------------------------------------------------------------------------------
+# ISPC kernels (devices/cpu/CMakeLists.txt)
+#-------------------------------------------------------------------------------------
+
+# Defines handed to ISPC (BNNS replaces the ISPC convolution on Apple silicon)
+ISPC_DEFINES = select({
+    ":macos_arm64": ["OIDN_BNNS"],
+    "//conditions:default": [],
+})
+
+# OIDN_ISPC_TARGET_LIST
+ISPC_TARGETS = select({
+    ":aarch64": ["neon-i32x8"],
+    ":macos_x86_64": [
+        "sse4.1-i32x8",
+        "avx2-i32x8",
+        "avx512skx-x16",
+    ],
+    "//conditions:default": [
+        "sse4.1-i32x8",
+        "avx2-i32x8",
+        "avx512skx-x16",
+        "avx512gnr-x16",
+    ],
+})
+
+ISPC_HDRS = glob(["devices/cpu/*.isph"])
+
+# platform.ispc does the ISA detection, SSE2 is added on x86 just for that
+oidn_ispc_library(
+    name = "platform_ispc",
+    src = "devices/cpu/platform.ispc",
+    hdrs = ISPC_HDRS,
+    defines = ISPC_DEFINES,
+    targets = select({
+        ":aarch64": ["neon-i32x8"],
+        ":macos_x86_64": [
+            "sse2-i32x4",
+            "sse4.1-i32x8",
+            "avx2-i32x8",
+            "avx512skx-x16",
+        ],
+        "//conditions:default": [
+            "sse2-i32x4",
+            "sse4.1-i32x8",
+            "avx2-i32x8",
+            "avx512skx-x16",
+            "avx512gnr-x16",
+        ],
+    }),
+)
+
+ISPC_COMMON_SOURCES = [
+    "cpu_autoexposure",
+    "cpu_image_copy",
+    "cpu_input_process_f32",
+    "cpu_output_process_f32",
+    "cpu_pool_f32",
+    "cpu_upsample_f32",
+    "color",
+]
+
+[oidn_ispc_library(
+    name = "%s_ispc" % src,
+    src = "devices/cpu/%s.ispc" % src,
+    hdrs = ISPC_HDRS,
+    defines = ISPC_DEFINES,
+    targets = ISPC_TARGETS,
+) for src in ISPC_COMMON_SOURCES]
+
+# Not needed with BNNS (macOS arm64)
+oidn_ispc_library(
+    name = "cpu_conv_ispc",
+    src = "devices/cpu/cpu_conv.ispc",
+    hdrs = ISPC_HDRS,
+    defines = ISPC_DEFINES,
+    targets = ISPC_TARGETS,
+)
+
+# Half precision input/output processing
+[oidn_ispc_library(
+    name = "%s_ispc" % src,
+    src = "devices/cpu/%s.ispc" % src,
+    hdrs = ISPC_HDRS,
+    defines = ISPC_DEFINES,
+    targets = select({
+        ":aarch64": ["neon-i32x8"],
+        ":macos_x86_64": ["avx512skx-x16"],
+        "//conditions:default": ["avx512gnr-x16"],
+    }),
+) for src in [
+    "cpu_input_process_f16",
+    "cpu_output_process_f16",
+]]
+
+# Half precision pooling/upsampling
+[oidn_ispc_library(
+    name = "%s_ispc" % src,
+    src = "devices/cpu/%s.ispc" % src,
+    hdrs = ISPC_HDRS,
+    defines = ISPC_DEFINES,
+    targets = select({
+        ":aarch64": ["neon-i16x16"],
+        ":macos_x86_64": ["avx512skx-x32"],
+        "//conditions:default": ["avx512gnr-x32"],
+    }),
+) for src in [
+    "cpu_pool_f16",
+    "cpu_upsample_f16",
+]]
+
+# AMX convolution (x86_64, not Apple)
+oidn_ispc_library(
+    name = "cpu_conv_amx_ispc",
+    src = "devices/cpu/cpu_conv_amx.ispc",
+    hdrs = ISPC_HDRS,
+    defines = ISPC_DEFINES,
+    ispc_opts = ["--enable-llvm-intrinsics"],  # AMX requires LLVM intrinsics
+    target_compatible_with = select({
+        ":x86_64_non_apple_linux": [],
+        ":x86_64_non_apple_windows": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    targets = ["avx512gnr-x16"],
+)
+
+#-------------------------------------------------------------------------------------
+# Trained weights
+#-------------------------------------------------------------------------------------
+
+oidn_weights(
+    name = "weights",
+    weights = glob(["weights/*.tza"]),
+)
+
+#-------------------------------------------------------------------------------------
+# Library
+#-------------------------------------------------------------------------------------
+
+OIDN_LOCAL_DEFINES = [
+    "__STDC_LIMIT_MACROS",
+    "__STDC_CONSTANT_MACROS",
+    'OIDN_LIBRARY_NAME=\\"OpenImageDenoise\\"',
+] + select({
+    ":windows": [
+        "_WIN",
+        "NOMINMAX",
+        "_CRT_SECURE_NO_WARNINGS",
+    ],
+    "//conditions:default": [],
+}) + select({
+    ":macos_arm64": ["OIDN_BNNS"],
+    "//conditions:default": [],
+})
+
+OIDN_COPTS = select({
+    "@rules_cc//cc/compiler:msvc-cl": [
+        "/std:c++17",
+        "/fp:precise",
+        "/EHsc",
+        "/bigobj",
+        "/wd4800",
+        "/wd4068",
+        "/wd4305",
+        "/wd4551",
+        "/wd4244",
+    ],
+    "//conditions:default": [
+        "-std=c++17",
+        "-Wno-unknown-pragmas",
+    ],
+})
+
+CPU_DEVICE_SOURCES = [
+    "devices/cpu/cpu_autoexposure.cpp",
+    "devices/cpu/cpu_autoexposure.h",
+    "devices/cpu/cpu_common.cpp",
+    "devices/cpu/cpu_common.h",
+    "devices/cpu/cpu_device.cpp",
+    "devices/cpu/cpu_device.h",
+    "devices/cpu/cpu_engine.cpp",
+    "devices/cpu/cpu_engine.h",
+    "devices/cpu/cpu_image_copy.cpp",
+    "devices/cpu/cpu_image_copy.h",
+    "devices/cpu/cpu_input_process.cpp",
+    "devices/cpu/cpu_input_process.h",
+    "devices/cpu/cpu_module.cpp",
+    "devices/cpu/cpu_output_process.cpp",
+    "devices/cpu/cpu_output_process.h",
+    "devices/cpu/cpu_pool.cpp",
+    "devices/cpu/cpu_pool.h",
+    "devices/cpu/cpu_upsample.cpp",
+    "devices/cpu/cpu_upsample.h",
+    "devices/cpu/tasking.cpp",
+    "devices/cpu/tasking.h",
+] + select({
+    ":macos_arm64": [
+        "devices/cpu/bnns/bnns_common.cpp",
+        "devices/cpu/bnns/bnns_common.h",
+        "devices/cpu/bnns/bnns_conv.cpp",
+        "devices/cpu/bnns/bnns_conv.h",
+        "devices/cpu/bnns/bnns_engine.cpp",
+        "devices/cpu/bnns/bnns_engine.h",
+        "devices/cpu/bnns/bnns_pool.cpp",
+        "devices/cpu/bnns/bnns_pool.h",
+    ],
+    ":macos_x86_64": [
+        "devices/cpu/cpu_conv.cpp",
+        "devices/cpu/cpu_conv.h",
+    ],
+    ":aarch64": [
+        "devices/cpu/cpu_conv.cpp",
+        "devices/cpu/cpu_conv.h",
+    ],
+    "//conditions:default": [
+        "devices/cpu/cpu_conv.cpp",
+        "devices/cpu/cpu_conv.h",
+        "devices/cpu/cpu_conv_amx.cpp",
+        "devices/cpu/cpu_conv_amx.h",
+    ],
+})
+
+CPU_ISPC_DEPS = [
+    ":platform_ispc",
+    ":cpu_input_process_f16_ispc",
+    ":cpu_output_process_f16_ispc",
+    ":cpu_pool_f16_ispc",
+    ":cpu_upsample_f16_ispc",
+] + [":%s_ispc" % src for src in ISPC_COMMON_SOURCES] + select({
+    ":macos_arm64": [],
+    ":macos_x86_64": [":cpu_conv_ispc"],
+    ":aarch64": [":cpu_conv_ispc"],
+    "//conditions:default": [
+        ":cpu_conv_ispc",
+        ":cpu_conv_amx_ispc",
+    ],
+})
+
+cc_library(
+    name = "OpenImageDenoise",
+    srcs = glob([
+        "api/*.cpp",
+        "common/*.cpp",
+        "common/*.h",
+        "core/*.cpp",
+        "core/*.h",
+    ]) + CPU_DEVICE_SOURCES + [":weights"],
+    hdrs = [
+        "include/OpenImageDenoise/config.h",  # generated
+        "include/OpenImageDenoise/oidn.h",
+        "include/OpenImageDenoise/oidn.hpp",
+    ],
+    copts = OIDN_COPTS,
+    includes = [
+        "include",
+        "include/OpenImageDenoise",  # oidn.h includes the generated config.h as "config.h"
+    ],
+    linkopts = select({
+        ":macos_arm64": [
+            "-framework",
+            "Accelerate",
+        ],
+        ":linux": [
+            "-lpthread",
+            "-ldl",
+        ],
+        "//conditions:default": [],
+    }),
+    local_defines = OIDN_LOCAL_DEFINES,
+    visibility = ["//visibility:public"],
+    deps = ["@onetbb//:tbb"] + CPU_ISPC_DEPS,
+)
+
+alias(
+    name = "oidn",
+    actual = ":OpenImageDenoise",
+    visibility = ["//visibility:public"],
+)
+
+#-------------------------------------------------------------------------------------
+# Apps (apps/CMakeLists.txt)
+#-------------------------------------------------------------------------------------
+
+cc_library(
+    name = "utils",
+    srcs = [
+        "apps/utils/arg_parser.cpp",
+        "apps/utils/image_buffer.cpp",
+        "apps/utils/image_io.cpp",
+    ],
+    hdrs = [
+        "apps/utils/arg_parser.h",
+        "apps/utils/device_info.h",
+        "apps/utils/image_buffer.h",
+        "apps/utils/image_io.h",
+        "apps/utils/random.h",
+        "common/common.h",
+        "common/half.h",
+        "common/oidn_utils.h",
+        "common/platform.h",
+        "common/timer.h",
+    ],
+    copts = OIDN_COPTS,
+    local_defines = OIDN_LOCAL_DEFINES,
+    deps = [":OpenImageDenoise"],
+)
+
+cc_binary(
+    name = "oidnDenoise",
+    srcs = ["apps/oidnDenoise.cpp"],
+    copts = OIDN_COPTS,
+    local_defines = OIDN_LOCAL_DEFINES,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":OpenImageDenoise",
+        ":utils",
+    ],
+)
+
+cc_binary(
+    name = "oidnBenchmark",
+    srcs = ["apps/oidnBenchmark.cpp"],
+    copts = OIDN_COPTS,
+    local_defines = OIDN_LOCAL_DEFINES,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":OpenImageDenoise",
+        ":utils",
+    ],
+)
+
+cc_library(
+    name = "catch",
+    hdrs = ["external/catch.hpp"],
+    includes = ["external"],
+)
+
+cc_test(
+    name = "oidnTest",
+    size = "large",
+    srcs = ["apps/oidnTest.cpp"],
+    copts = OIDN_COPTS,
+    local_defines = OIDN_LOCAL_DEFINES,
+    deps = [
+        ":OpenImageDenoise",
+        ":catch",
+        ":utils",
+    ],
+)

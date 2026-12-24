@@ -1,0 +1,1119 @@
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_cc_autoconf//autoconf:autoconf.bzl", "autoconf")
+load("@rules_cc_autoconf//autoconf:autoconf_linkopts.bzl", "autoconf_linkopts")
+load("@rules_cc_autoconf//autoconf:checks.bzl", "checks")
+
+# AM_CPPFLAGS, with configure's config.h and DEFS.
+_AM_CPPFLAGS = [
+    "//include:config",
+    "//include:internal_hdrs",
+    "//src:internal_hdrs",
+    ":internal_hdrs",
+]
+
+# AM_CFLAGS, then the CFLAGS configure adds, less its warning flags.
+_CFLAGS = [
+    "-fno-optimize-sibling-calls",
+    "-fexceptions",
+    "-D__EXTENSIONS__",
+]
+
+config_setting(
+    name = "x86_64_musl",
+    constraint_values = ["@platforms//cpu:x86_64"],
+    flag_values = {"@rules_cc//cc/libc:libc": "musl"},
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
+    name = "aarch64_musl",
+    constraint_values = ["@platforms//cpu:aarch64"],
+    flag_values = {"@rules_cc//cc/libc:libc": "musl"},
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
+    name = "aarch64_dynamic_mode_off",
+    constraint_values = ["@platforms//cpu:aarch64"],
+    values = {"dynamic_mode": "off"},
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
+    name = "x86_64_conservative_checks_off",
+    constraint_values = ["@platforms//cpu:x86_64"],
+    flag_values = {"//:conservative_checks": "false"},
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
+    name = "dynamic_mode_fully",
+    values = {"dynamic_mode": "fully"},
+    visibility = ["//visibility:private"],
+)
+
+autoconf(
+    name = "extra_libs",
+    checks = [
+        checks.AC_SEARCH_LIBS(
+            "dlopen",
+            ["dl"],
+            subst = "DLLIB",
+        ),
+        checks.AC_SEARCH_LIBS(
+            "pthread_create",
+            ["pthread"],
+            subst = "PTHREADS_LIB",
+        ),
+        checks.AC_SEARCH_LIBS(
+            "backtrace",
+            ["execinfo"],
+            subst = "BACKTRACELIB",
+        ),
+    ],
+    copts = ["-D_GNU_SOURCE"],
+    target_compatible_with = ["@platforms//os:linux"] + select({
+        "@platforms//cpu:aarch64": [],
+        "@platforms//cpu:x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+autoconf_linkopts(
+    name = "dllib",
+    vars = ["DLLIB"],
+    deps = [":extra_libs"],
+)
+
+autoconf_linkopts(
+    name = "pthreads_lib",
+    vars = ["PTHREADS_LIB"],
+    deps = [":extra_libs"],
+)
+
+autoconf_linkopts(
+    name = "backtracelib",
+    vars = ["BACKTRACELIB"],
+    deps = [":extra_libs"],
+)
+
+cc_library(
+    name = "internal_hdrs",
+    hdrs = ["ident.h"],
+    target_compatible_with = ["@platforms//os:linux"] + select({
+        "@platforms//cpu:aarch64": [],
+        "@platforms//cpu:x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    # Tests that other tests include whole.
+    textual_hdrs = [
+        "Gtest-bt.c",
+        "Gtest-init.cxx",
+        "Gtest-concurrent.c",
+        "Gtest-sig-context.c",
+        "Gtest-trace.c",
+        "Gtest-nomalloc.c",
+        "Gtest-exc.c",
+        "Gtest-resume-sig.c",
+        "Gtest-resume-sig-rt.c",
+    ] + select({
+        "@platforms//cpu:aarch64": ["Garm64-test-sve-signal.c"],
+        "@platforms//cpu:x86_64": ["Gx64-test-dwarf-expressions.c"],
+    }),
+)
+
+cc_library(
+    name = "test_driver",
+    srcs = ["test-driver.c"],
+    target_compatible_with = ["@platforms//os:linux"] + select({
+        "@platforms//cpu:aarch64": [],
+        "@platforms//cpu:x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+cc_binary(
+    name = "test-proc-info_program",
+    srcs = ["test-proc-info.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind-generic"],
+)
+
+cc_test(
+    name = "test-proc-info",
+    size = "small",
+    args = ["$(rlocationpath :test-proc-info_program)"],
+    data = [":test-proc-info_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "test-static-link_program",
+    srcs = [
+        "test-static-link-gen.c",
+        "test-static-link-loc.c",
+    ],
+    conlyopts = _CFLAGS,
+    linkstatic = True,
+    deps = _AM_CPPFLAGS + ["//src:unwind-generic"],
+)
+
+cc_test(
+    name = "test-static-link",
+    size = "small",
+    args = ["$(rlocationpath :test-static-link_program)"],
+    data = [":test-static-link_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "test-strerror_program",
+    srcs = ["test-strerror.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind-generic"],
+)
+
+cc_test(
+    name = "test-strerror",
+    size = "small",
+    args = ["$(rlocationpath :test-strerror_program)"],
+    data = [":test-strerror_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Gtest-bt_program",
+    srcs = [
+        "Gtest-bt.c",
+        "ident.c",
+    ],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "Gtest-bt",
+    size = "small",
+    args = ["$(rlocationpath :Gtest-bt_program)"],
+    data = [":Gtest-bt_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-bt_program",
+    srcs = [
+        "Ltest-bt.c",
+        "ident.c",
+    ],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind"],
+)
+
+cc_test(
+    name = "Ltest-bt",
+    size = "small",
+    args = ["$(rlocationpath :Ltest-bt_program)"],
+    data = [":Ltest-bt_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Gtest-init_program",
+    srcs = ["Gtest-init.cxx"],
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        ":backtracelib",
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "Gtest-init",
+    size = "small",
+    args = ["$(rlocationpath :Gtest-init_program)"],
+    data = [":Gtest-init_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-init_program",
+    srcs = ["Ltest-init.cxx"],
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind"],
+)
+
+cc_test(
+    name = "Ltest-init",
+    size = "small",
+    args = ["$(rlocationpath :Ltest-init_program)"],
+    data = [":Ltest-init_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Gtest-concurrent_program",
+    srcs = ["Gtest-concurrent.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        ":pthreads_lib",
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "Gtest-concurrent",
+    size = "small",
+    args = select({
+        "@rules_cc//cc/libc:musl": [
+            "--xfail=signal:11,exit:255",
+            "--may-pass",
+            "'--tracked-by=a static musl link leaves libunwind without pthread locks and with one trace cache for all threads, as weak-pthread shows; not reported upstream'",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Gtest-concurrent_program)"],
+    data = [":Gtest-concurrent_program"],
+    # The address validator's pipe is shared between threads without a lock, so a run can die of
+    # SIGPIPE or fail a step: https://github.com/libunwind/libunwind/issues/715, fixed by
+    # https://github.com/libunwind/libunwind/pull/993.
+    flaky = True,
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-concurrent_program",
+    srcs = ["Ltest-concurrent.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        ":pthreads_lib",
+        "//src:unwind",
+    ],
+)
+
+cc_test(
+    name = "Ltest-concurrent",
+    size = "small",
+    args = select({
+        "@rules_cc//cc/libc:musl": [
+            "--xfail=signal:11,exit:255",
+            "--may-pass",
+            "'--tracked-by=a static musl link leaves libunwind without pthread locks and with one trace cache for all threads, as weak-pthread shows; not reported upstream'",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Ltest-concurrent_program)"],
+    data = [":Ltest-concurrent_program"],
+    # The address validator's pipe is shared between threads without a lock, so a run can die of
+    # SIGPIPE or fail a step: https://github.com/libunwind/libunwind/issues/715, fixed by
+    # https://github.com/libunwind/libunwind/pull/993.
+    flaky = True,
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Gtest-sig-context_program",
+    srcs = ["Gtest-sig-context.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind-generic"],
+)
+
+cc_test(
+    name = "Gtest-sig-context",
+    size = "small",
+    args = select({
+        ":x86_64_musl": [
+            "--xfail=exit:1",
+            "'--xfail-output=symbol \"main\" not found after'",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/1081",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Gtest-sig-context_program)"],
+    data = [":Gtest-sig-context_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-sig-context_program",
+    srcs = ["Ltest-sig-context.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind"],
+)
+
+cc_test(
+    name = "Ltest-sig-context",
+    size = "small",
+    args = select({
+        ":x86_64_musl": [
+            "--xfail=exit:1",
+            "'--xfail-output=symbol \"main\" not found after'",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/1081",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Ltest-sig-context_program)"],
+    data = [":Ltest-sig-context_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Gtest-trace_program",
+    srcs = [
+        "Gtest-trace.c",
+        "ident.c",
+    ],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "Gtest-trace",
+    size = "small",
+    args = select({
+        ":x86_64_musl": [
+            "--xfail=exit:255",
+            "'--xfail-output=FAILURE: unw_step() loop and unw_backtrace() depths differ'",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/1081",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Gtest-trace_program)"],
+    data = [":Gtest-trace_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-trace_program",
+    srcs = [
+        "Ltest-trace.c",
+        "ident.c",
+    ],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind"],
+)
+
+cc_test(
+    name = "Ltest-trace",
+    size = "small",
+    args = select({
+        ":x86_64_musl": [
+            "--xfail=exit:255",
+            "'--xfail-output=FAILURE: unw_step() loop and unw_backtrace() depths differ'",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/1081",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Ltest-trace_program)"],
+    data = [":Ltest-trace_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-mem-validate_program",
+    srcs = ["Ltest-mem-validate.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "Ltest-mem-validate",
+    size = "small",
+    args = select({
+        ":x86_64_conservative_checks_off": [
+            "--xfail=exit:255",
+            "'--tracked-by=x86_64 unw_step validates addresses only with conservative checks, so without them it reads the PROT_NONE page the test sets up and the child dies; upstream make check fails the same way under --disable-conservative-checks; not reported upstream'",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Ltest-mem-validate_program)"],
+    data = [":Ltest-mem-validate_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "test-async-sig_program",
+    srcs = ["test-async-sig.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        ":pthreads_lib",
+        "//src:unwind",
+    ],
+)
+
+cc_test(
+    name = "test-async-sig",
+    size = "small",
+    args = ["$(rlocationpath :test-async-sig_program)"],
+    data = [":test-async-sig_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "test-flush-cache_program",
+    srcs = ["test-flush-cache.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind"],
+)
+
+cc_test(
+    name = "test-flush-cache",
+    size = "small",
+    args = ["$(rlocationpath :test-flush-cache_program)"],
+    data = [":test-flush-cache_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "test-init-remote_program",
+    srcs = ["test-init-remote.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "test-init-remote",
+    size = "small",
+    args = ["$(rlocationpath :test-init-remote_program)"],
+    data = [":test-init-remote_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "test-mem_program",
+    srcs = ["test-mem.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "test-mem",
+    size = "small",
+    args = ["$(rlocationpath :test-mem_program)"],
+    data = [":test-mem_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "test-reg-state_program",
+    srcs = ["test-reg-state.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "test-reg-state",
+    size = "small",
+    args = ["$(rlocationpath :test-reg-state_program)"],
+    data = [":test-reg-state_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-varargs_program",
+    srcs = ["Ltest-varargs.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind"],
+)
+
+cc_test(
+    name = "Ltest-varargs",
+    size = "small",
+    args = ["$(rlocationpath :Ltest-varargs_program)"],
+    data = [":Ltest-varargs_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-nomalloc_program",
+    srcs = ["Ltest-nomalloc.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        ":dllib",
+        "//src:unwind",
+    ],
+)
+
+cc_test(
+    name = "Ltest-nomalloc",
+    size = "small",
+    args = ["$(rlocationpath :Ltest-nomalloc_program)"],
+    data = [":Ltest-nomalloc_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-nocalloc_program",
+    srcs = ["Ltest-nocalloc.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        ":dllib",
+        ":pthreads_lib",
+        "//src:unwind",
+    ],
+)
+
+cc_test(
+    name = "Ltest-nocalloc",
+    size = "small",
+    args = ["$(rlocationpath :Ltest-nocalloc_program)"],
+    data = [":Ltest-nocalloc_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Lrs-race_program",
+    srcs = ["Lrs-race.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        ":pthreads_lib",
+        "//src:unwind",
+    ],
+)
+
+cc_test(
+    name = "Lrs-race",
+    size = "small",
+    args = select({
+        ":aarch64_musl": [
+            "--xfail=signal:6",
+            "'--tracked-by=on aarch64 musl, unw_backtrace in a thread start routine finds 2 frames, and Lrs-race aborts below 3; not reported upstream'",
+        ],
+        "@rules_cc//cc/libc:musl": [
+            "--xfail=signal:6,signal:11",
+            "--may-pass",
+            "'--tracked-by=a static musl link leaves libunwind without pthread locks and with one trace cache for all threads, as weak-pthread shows; not reported upstream'",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Lrs-race_program)"],
+    data = [":Lrs-race_program"],
+    # The address validator's pipe is shared between threads without a lock, so a run can die of
+    # SIGPIPE: https://github.com/libunwind/libunwind/issues/715, fixed by
+    # https://github.com/libunwind/libunwind/pull/993.
+    flaky = True,
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-init-local-signal_program",
+    srcs = [
+        "Ltest-init-local-signal.c",
+        "Ltest-init-local-signal-lib.c",
+    ],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "Ltest-init-local-signal",
+    size = "small",
+    args = select({
+        ":x86_64_musl": [
+            "--xfail=exit:255",
+            "'--xfail-output=ucontext steps was'",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/1081",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Ltest-init-local-signal_program)"],
+    data = [":Ltest-init-local-signal_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Gtest-exc_program",
+    srcs = ["Gtest-exc.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "Gtest-exc",
+    size = "small",
+    args = ["$(rlocationpath :Gtest-exc_program)"],
+    data = [":Gtest-exc_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-exc_program",
+    srcs = ["Ltest-exc.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind"],
+)
+
+cc_test(
+    name = "Ltest-exc",
+    size = "small",
+    args = ["$(rlocationpath :Ltest-exc_program)"],
+    data = [":Ltest-exc_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Gtest-resume-sig_program",
+    srcs = ["Gtest-resume-sig.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "Gtest-resume-sig",
+    size = "small",
+    args = select({
+        ":x86_64_musl": [
+            "--xfail=fail",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/1081",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Gtest-resume-sig_program)"],
+    data = [":Gtest-resume-sig_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-resume-sig_program",
+    srcs = ["Ltest-resume-sig.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind"],
+)
+
+cc_test(
+    name = "Ltest-resume-sig",
+    size = "small",
+    args = select({
+        ":x86_64_musl": [
+            "--xfail=fail",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/1081",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Ltest-resume-sig_program)"],
+    data = [":Ltest-resume-sig_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Gtest-resume-sig-rt_program",
+    srcs = ["Gtest-resume-sig-rt.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "Gtest-resume-sig-rt",
+    size = "small",
+    args = select({
+        ":x86_64_musl": [
+            "--xfail=fail",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/1081",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Gtest-resume-sig-rt_program)"],
+    data = [":Gtest-resume-sig-rt_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Ltest-resume-sig-rt_program",
+    srcs = ["Ltest-resume-sig-rt.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind"],
+)
+
+cc_test(
+    name = "Ltest-resume-sig-rt",
+    size = "small",
+    args = select({
+        ":x86_64_musl": [
+            "--xfail=fail",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/1081",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :Ltest-resume-sig-rt_program)"],
+    data = [":Ltest-resume-sig-rt_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "test-ptrace_program",
+    srcs = ["test-ptrace.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind-generic",
+        "//src:unwind-ptrace",
+    ],
+)
+
+cc_test(
+    name = "test-ptrace",
+    size = "small",
+    args = ["$(rlocationpath :test-ptrace_program)"],
+    data = [":test-ptrace_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "test-setjmp_program",
+    srcs = ["test-setjmp.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind-generic",
+        "//src:unwind-setjmp",
+    ],
+)
+
+cc_test(
+    name = "test-setjmp",
+    size = "small",
+    args = select({
+        ":x86_64_musl": [
+            "--xfail=signal:6",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/1081",
+        ],
+        ":aarch64_musl": [
+            "--xfail=timeout",
+            "--kill-after=10",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/915,https://github.com/libunwind/libunwind/pull/1081",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :test-setjmp_program)"],
+    data = [":test-setjmp_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Gx64-test-dwarf-expressions_program",
+    srcs = [
+        "Gx64-test-dwarf-expressions.c",
+        "x64-test-dwarf-expressions.S",
+    ],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    target_compatible_with = ["@platforms//cpu:x86_64"],
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "Gx64-test-dwarf-expressions",
+    size = "small",
+    args = ["$(rlocationpath :Gx64-test-dwarf-expressions_program)"],
+    data = [":Gx64-test-dwarf-expressions_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Lx64-test-dwarf-expressions_program",
+    srcs = [
+        "Lx64-test-dwarf-expressions.c",
+        "x64-test-dwarf-expressions.S",
+    ],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    target_compatible_with = ["@platforms//cpu:x86_64"],
+    deps = _AM_CPPFLAGS + ["//src:unwind"],
+)
+
+cc_test(
+    name = "Lx64-test-dwarf-expressions",
+    size = "small",
+    args = ["$(rlocationpath :Lx64-test-dwarf-expressions_program)"],
+    data = [":Lx64-test-dwarf-expressions_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "x64-unwind-badjmp-signal-frame_program",
+    srcs = ["x64-unwind-badjmp-signal-frame.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    target_compatible_with = ["@platforms//cpu:x86_64"],
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "x64-unwind-badjmp-signal-frame",
+    size = "small",
+    args = select({
+        ":x86_64_musl": [
+            "--xfail=exit:1",
+            "'--xfail-output=Failed to find all frames'",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/1081",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :x64-unwind-badjmp-signal-frame_program)"],
+    data = [":x64-unwind-badjmp-signal-frame_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Garm64-test-sve-signal_program",
+    srcs = ["Garm64-test-sve-signal.c"],
+    conlyopts = _CFLAGS + [
+        "-fno-inline",
+        "-march=armv8-a+sve",
+    ],
+    linkstatic = False,
+    target_compatible_with = ["@platforms//cpu:aarch64"],
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "Garm64-test-sve-signal",
+    size = "small",
+    # SIGILL means a CPU without SVE, which the program does not check for. On a CPU with SVE, a GCC
+    # defect makes optimized builds exit 255.
+    args = select({
+        "@rules_cc//cc/compiler:gcc": [
+            "--xfail=signal:4,exit:255",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/706,https://github.com/libunwind/libunwind/pull/1000,https://github.com/libunwind/libunwind/issues/512",
+        ],
+        "//conditions:default": [
+            "--xfail=signal:4",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/706,https://github.com/libunwind/libunwind/pull/1000",
+        ],
+    }) + [
+        "--may-pass",
+        "$(rlocationpath :Garm64-test-sve-signal_program)",
+    ],
+    data = [":Garm64-test-sve-signal_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "Larm64-test-sve-signal_program",
+    srcs = ["Larm64-test-sve-signal.c"],
+    conlyopts = _CFLAGS + [
+        "-fno-inline",
+        "-march=armv8-a+sve",
+    ],
+    linkstatic = False,
+    target_compatible_with = ["@platforms//cpu:aarch64"],
+    deps = _AM_CPPFLAGS + ["//src:unwind"],
+)
+
+cc_test(
+    name = "Larm64-test-sve-signal",
+    size = "small",
+    # SIGILL means a CPU without SVE, which the program does not check for. On a CPU with SVE, a GCC
+    # defect makes optimized builds exit 255.
+    args = select({
+        "@rules_cc//cc/compiler:gcc": [
+            "--xfail=signal:4,exit:255",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/706,https://github.com/libunwind/libunwind/pull/1000,https://github.com/libunwind/libunwind/issues/512",
+        ],
+        "//conditions:default": [
+            "--xfail=signal:4",
+            "--fixed-by=https://github.com/libunwind/libunwind/pull/706,https://github.com/libunwind/libunwind/pull/1000",
+        ],
+    }) + [
+        "--may-pass",
+        "$(rlocationpath :Larm64-test-sve-signal_program)",
+    ],
+    data = [":Larm64-test-sve-signal_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "aarch64-test-plt_program",
+    srcs = ["aarch64-test-plt.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    target_compatible_with = ["@platforms//cpu:aarch64"],
+    deps = _AM_CPPFLAGS + ["//src:unwind-generic"],
+)
+
+cc_test(
+    name = "aarch64-test-plt",
+    size = "small",
+    args = select({
+        ":aarch64_dynamic_mode_off": [
+            "--xfail=exit:255",
+            "--fixed-by=https://github.com/libunwind/libunwind/commit/16836f74f74e",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :aarch64-test-plt_program)"],
+    data = [":aarch64-test-plt_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "aarch64-test-frame-record_program",
+    srcs = ["aarch64-test-frame-record.c"],
+    conlyopts = _CFLAGS,
+    # Unoptimized, this test's own copy of aarch64/Gstep.c keeps a call to the hidden
+    # unw_get_accessors_int, which a shared libunwind does not export; clang -O2 removes the call.
+    # https://github.com/libunwind/libunwind/issues/841, fixed by
+    # https://github.com/libunwind/libunwind/pull/847.
+    linkstatic = True,
+    # --dynamic_mode=fully links libunwind shared whatever linkstatic says.
+    target_compatible_with = select({
+        ":dynamic_mode_fully": ["@platforms//:incompatible"],
+        "//conditions:default": ["@platforms//cpu:aarch64"],
+    }),
+    deps = _AM_CPPFLAGS + [
+        "//src:unwind",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "aarch64-test-frame-record",
+    size = "small",
+    args = ["$(rlocationpath :aarch64-test-frame-record_program)"],
+    data = [":aarch64-test-frame-record_program"],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "mapper",
+    srcs = ["mapper.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS,
+)
+
+cc_binary(
+    name = "test-ptrace-misc",
+    srcs = [
+        "ident.c",
+        "test-ptrace-misc.c",
+    ],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS,
+)
+
+# Built but not run: upstream's scripts for it, run-coredump-unwind and run-coredump-unwind-mdi, look
+# for the core with a quoted glob, which never matches, and so always skip.
+cc_binary(
+    name = "test-coredump-unwind",
+    srcs = ["test-coredump-unwind.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + [
+        ":backtracelib",
+        "//src:unwind-coredump",
+        "//src:unwind-generic",
+    ],
+)
+
+cc_test(
+    name = "run-ptrace-mapper",
+    size = "small",
+    timeout = "moderate",
+    args = [
+        "$(rlocationpath :test-ptrace_program)",
+        "-c",
+        "-n",
+        "-t",
+        "$(rlocationpath :mapper)",
+    ],
+    data = [
+        ":mapper",
+        ":test-ptrace_program",
+    ],
+    deps = [":test_driver"],
+)
+
+cc_test(
+    name = "run-ptrace-misc",
+    size = "small",
+    args = [
+        "$(rlocationpath :test-ptrace_program)",
+        "-c",
+        "-t",
+        "$(rlocationpath :test-ptrace-misc)",
+    ],
+    data = [
+        ":test-ptrace-misc",
+        ":test-ptrace_program",
+    ],
+    deps = [":test_driver"],
+)
+
+cc_binary(
+    name = "weak-pthread_program",
+    srcs = ["weak-pthread.c"],
+    conlyopts = _CFLAGS,
+    linkstatic = False,
+    deps = _AM_CPPFLAGS + ["//src:unwind"],
+)
+
+cc_test(
+    name = "weak-pthread",
+    size = "small",
+    args = select({
+        "@rules_cc//cc/libc:musl": [
+            "--xfail=exit:1",
+            "'--xfail-if-output=libc is linked statically'",
+            "'--xfail-output=is null'",
+            "'--tracked-by=a static musl link leaves the weak references of libunwind to pthread mutexes, pthread_once and thread keys null, so it runs without locks and with one trace cache for all threads; not reported upstream; Lrs-race, Gtest-concurrent and Ltest-concurrent expect the same defect'",
+        ],
+        "//conditions:default": [],
+    }) + ["$(rlocationpath :weak-pthread_program)"],
+    data = [":weak-pthread_program"],
+    deps = [":test_driver"],
+)
