@@ -1,0 +1,114 @@
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+package(default_package_metadata = [":package_metadata"])
+
+# Note: Mbed TLS is dual licensed, see LICENSE.
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:Apache-2.0",
+    text = "LICENSE",
+    visibility = ["//visibility:public"],
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = purl.bazel(
+        module_name(),
+        module_version(),
+    ),
+    visibility = ["//visibility:public"],
+)
+
+_PTHREAD_DEFINES = [
+    "MBEDTLS_THREADING_C",
+    "MBEDTLS_THREADING_PTHREAD",
+]
+
+_PTHREAD_LINKOPTS = select({
+    "@platforms//os:freebsd": ["-lpthread"],
+    "@platforms//os:linux": ["-lpthread"],
+    "@platforms//os:netbsd": ["-lpthread"],
+    "@platforms//os:openbsd": ["-lpthread"],
+    "//conditions:default": [],
+})
+
+cc_library(
+    name = "mbedtls",
+    srcs = glob(["library/*.c"]),
+    hdrs = glob(
+        [
+            "include/**/*.h",
+            "library/*.h",
+        ],
+        exclude = ["include/mbedtls/mbedtls_config.h"],
+    ),
+    includes = [
+        "include",
+        "library",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [":mbedtls_config"],
+)
+
+cc_library(
+    name = "mbedtls_default_config",
+    hdrs = ["include/mbedtls/mbedtls_config.h"],
+    defines = select({
+        "@platforms//os:android": _PTHREAD_DEFINES,
+        "@platforms//os:freebsd": _PTHREAD_DEFINES,
+        "@platforms//os:ios": _PTHREAD_DEFINES,
+        "@platforms//os:linux": _PTHREAD_DEFINES,
+        "@platforms//os:macos": _PTHREAD_DEFINES,
+        "@platforms//os:netbsd": _PTHREAD_DEFINES,
+        "@platforms//os:openbsd": _PTHREAD_DEFINES,
+        "@platforms//os:tvos": _PTHREAD_DEFINES,
+        "@platforms//os:visionos": _PTHREAD_DEFINES,
+        "@platforms//os:watchos": _PTHREAD_DEFINES,
+        "//conditions:default": [],
+    }),
+    includes = [
+        "include",
+    ],
+    linkopts = _PTHREAD_LINKOPTS,
+)
+
+cc_library(
+    name = "mbedtls_unthreaded_default_config",
+    hdrs = ["include/mbedtls/mbedtls_config.h"],
+    includes = [
+        "include",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+label_flag(
+    name = "mbedtls_config",
+    build_setting_default = ":mbedtls_default_config",
+    visibility = ["//visibility:public"],
+)
+
+cc_binary(
+    name = "linktest",
+    linkopts = select({
+        "@platforms//os:macos": ["-all_load"],
+        "//conditions:default": [],
+    }),
+    linkshared = True,
+    visibility = ["//visibility:private"],
+    deps = ["mbedtls"],
+)
+
+cc_test(
+    name = "threading_test",
+    size = "small",
+    srcs = ["threading_test.c"],
+    linkopts = _PTHREAD_LINKOPTS,
+    visibility = ["//visibility:private"],
+    deps = [":mbedtls"],
+)
