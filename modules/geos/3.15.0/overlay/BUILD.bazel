@@ -1,0 +1,98 @@
+# Bazel build of GEOS as upstream's CMakeLists.txt builds it with
+# BUILD_SHARED_LIBS=OFF: the C++ library (geos; its API is unstable, so
+# USE_UNSTABLE_GEOS_CPP_API is defined for consumers) and the C API (geos_c).
+load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load(":defs.bzl", "GEOS_COPTS")
+
+package(default_package_metadata = [":package_metadata"])
+
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:LGPL-2.1-or-later",
+    text = "COPYING",
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = purl.bazel(
+        module_name(),
+        module_version(),
+    ),
+    visibility = ["//visibility:public"],
+)
+
+exports_files(["COPYING"])
+
+# The values that upstream's CMake derives from Version.txt.
+_VERSION_SUBSTITUTIONS = {
+    "@VERSION@": "3.15.0",
+    "@VERSION_MAJOR@": "3",
+    "@VERSION_MINOR@": "15",
+    "@VERSION_PATCH@": "0",
+    "@JTS_PORT@": "1.20.0",
+    "@CAPI_VERSION@": "1.21.0",
+    "@CAPI_VERSION_MAJOR@": "1",
+    "@CAPI_VERSION_MINOR@": "21",
+    "@CAPI_VERSION_PATCH@": "0",
+}
+
+expand_template(
+    name = "version_h",
+    out = "include/geos/version.h",
+    substitutions = _VERSION_SUBSTITUTIONS,
+    template = "include/geos/version.h.in",
+)
+
+# Doc-comment substitutions copied verbatim from capi/CMakeLists.txt.
+expand_template(
+    name = "geos_c_h",
+    out = "capi/geos_c.h",
+    substitutions = dict(
+        _VERSION_SUBSTITUTIONS.items() + {
+            "@INPUT_CURVES_CONVERTED_TO_LINES@": "This function does not support curved types directly. If curve-to-line\n* conversion parameters are registered with the context, curved\n* inputs will be automatically converted to lines. Otherwise, the\n* operation will fail.",
+            "@OUTPUT_LINES_CONVERTED_TO_CURVES@": "This function outputs linear geometry types only. If line-to-curve\n* conversion parameters are registered with the context, and a \n* curved input was provided, outputs will be automatically \n* converted to curved types.",
+        }.items(),
+    ),
+    template = "capi/geos_c.h.in",
+)
+
+# Vendored Ryu float-to-string library (src/deps/ryu, Apache-2.0 OR BSL-1.0),
+# built as an OBJECT library upstream and linked privately into geos.
+cc_library(
+    name = "ryu",
+    srcs = ["src/deps/ryu/d2s.c"],
+    hdrs = glob(["src/deps/ryu/*.h"]),
+    includes = ["src/deps"],
+)
+
+cc_library(
+    name = "geos",
+    srcs = glob(["src/**/*.cpp"]),
+    hdrs = glob([
+        "include/**/*.h",
+        "include/**/*.hpp",
+    ]) + [":version_h"],
+    copts = GEOS_COPTS,
+    defines = ["USE_UNSTABLE_GEOS_CPP_API"],
+    implementation_deps = [":ryu"],
+    includes = ["include"],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "geos_c",
+    srcs = [
+        "capi/geos_c.cpp",
+        "capi/geos_ts_c.cpp",
+    ],
+    hdrs = [":geos_c_h"],
+    copts = GEOS_COPTS,
+    includes = ["capi"],
+    visibility = ["//visibility:public"],
+    deps = [":geos"],
+)
