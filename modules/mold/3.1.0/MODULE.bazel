@@ -1,0 +1,49 @@
+module(
+    name = "mold",
+    version = "3.1.0",
+    bazel_compatibility = [">=8.7.0"],
+    compatibility_level = 1,
+)
+
+bazel_dep(name = "bazel_skylib", version = "1.9.0")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_rs", version = "0.2.7")
+bazel_dep(name = "zstd", version = "1.5.7.bcr.1")
+
+# mold 3.1 requires Rust 1.95. rules_rs registers the default toolchains.
+toolchains = use_extension("@rules_rs//rs/toolchains:module_extension.bzl", "toolchains")
+toolchains.toolchain(version = "1.95.0")
+use_repo(toolchains, "default_rust_toolchains")
+
+crate = use_extension("@rules_rs//rs:extensions.bzl", "crate")
+crate.from_cargo(
+    name = "mold_crates",
+    cargo_lock = "//:Cargo.lock",
+    cargo_toml = "//:Cargo.toml",
+    incompatible_no_root_alias_targets = True,
+    incompatible_no_root_crate_data = True,
+    # These are platforms that run mold. The CLI enables all link targets by default.
+    platform_triples = [
+        "aarch64-apple-darwin",
+        "aarch64-pc-windows-msvc",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-unknown-linux-musl",
+        "x86_64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
+    ],
+)
+crate.annotation(
+    crate = "mold-elf",
+    patch_args = ["-p1"],
+    patches = ["//:mold-elf-ldflags.patch"],
+    repositories = ["mold_crates"],
+)
+crate.annotation(
+    crate = "zstd-sys",
+    gen_build_script = "off",
+    link_deps = ["@zstd"],
+    repositories = ["mold_crates"],
+)
+use_repo(crate, "mold_crates")

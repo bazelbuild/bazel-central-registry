@@ -1,0 +1,34 @@
+load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
+load("@mold_crates//mold:data.bzl", "aliases", "all_crate_deps", "crate_data")
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+
+# Skip the CLI's build.rs. All supported hosts have 64-bit atomics and
+# its ICF probe may use a different linker from Bazel's C++ toolchain.
+rust_binary(
+    name = "mold",
+    srcs = ["main.rs"],
+    aliases = aliases(),
+    crate_features = crate_data()["crate_features"],
+    edition = crate_data()["edition"],
+    visibility = ["//visibility:public"],
+    deps = all_crate_deps(),
+)
+
+# main.rs selects the driver by argv[0], so a Bazel alias would still run the ELF linker.
+[
+    native_binary(
+        name = driver,
+        src = ":mold",
+        out = select({
+            "@platforms//os:windows": driver + ".exe",
+            "//conditions:default": driver,
+        }),
+        visibility = ["//visibility:public"],
+    )
+    for driver in [
+        "ld.mold",
+        "ld64.mold",
+        "mold-link",
+        "mold-lib",
+    ]
+]
