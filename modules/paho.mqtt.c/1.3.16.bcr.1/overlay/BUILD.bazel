@@ -1,6 +1,7 @@
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 load("@cmake_configure_file//:cmake_configure_file.bzl", "cmake_configure_file")
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_test")
+load(":client.bzl", "paho_client")
 
 # Select with --@paho.mqtt.c//:ssl_lib=boringssl or openssl.
 string_flag(
@@ -61,24 +62,6 @@ _COMMON_HDRS = [
     "src/MQTTClient.h",
 ]
 
-# Windows headers otherwise define X509_NAME before the TLS headers.
-# Static clients initialize their mutexes on first use instead of in DllMain.
-_LOCAL_DEFINES = ["OPENSSL"] + select({
-    "@platforms//os:windows": [
-        "PAHO_MQTT_STATIC=1",
-        "WIN32_LEAN_AND_MEAN",
-    ],
-    "//conditions:default": [
-        "PAHO_MQTT_EXPORTS=1",
-        "USE_LIBUUID",
-    ],
-})
-
-_LINKSTATIC = select({
-    "@platforms//os:windows": True,
-    "//conditions:default": False,
-})
-
 config_setting(
     name = "windows_msvc",
     constraint_values = ["@platforms//os:windows"],
@@ -123,19 +106,16 @@ _DEPS = select({
     "//conditions:default": ["@libuuid"],
 })
 
-cc_library(
+paho_client(
     name = "mqtt3cs",
     srcs = _COMMON_SRCS + ["src/MQTTClient.c"],
     hdrs = _COMMON_HDRS,
-    includes = ["src"],
     linkopts = _LINKOPTS,
-    linkstatic = _LINKSTATIC,
-    local_defines = _LOCAL_DEFINES,
-    visibility = ["//visibility:public"],
+    sample = "MQTTClient_publish",
     deps = _DEPS,
 )
 
-cc_library(
+paho_client(
     name = "mqtt3as",
     srcs = _COMMON_SRCS + [
         "src/MQTTAsync.c",
@@ -145,11 +125,8 @@ cc_library(
         "src/MQTTAsync.h",
         "src/MQTTAsyncUtils.h",
     ],
-    includes = ["src"],
     linkopts = _LINKOPTS,
-    linkstatic = _LINKSTATIC,
-    local_defines = _LOCAL_DEFINES,
-    visibility = ["//visibility:public"],
+    sample = "MQTTAsync_publish",
     deps = _DEPS,
 )
 
@@ -157,23 +134,6 @@ alias(
     name = "paho.mqtt.c",
     actual = ":mqtt3as",
     visibility = ["//visibility:public"],
-)
-
-# Link both clients in presubmit without connecting to a public broker.
-cc_binary(
-    name = "MQTTClient_publish",
-    testonly = True,
-    srcs = ["src/samples/MQTTClient_publish.c"],
-    tags = ["manual"],
-    deps = [":mqtt3cs"],
-)
-
-cc_binary(
-    name = "MQTTAsync_publish",
-    testonly = True,
-    srcs = ["src/samples/MQTTAsync_publish.c"],
-    tags = ["manual"],
-    deps = [":mqtt3as"],
 )
 
 # The upstream package test creates a client, sets callbacks and destroys it
@@ -184,6 +144,15 @@ cc_test(
     srcs = ["test_package/test_package.c"],
     tags = ["manual"],
     deps = [":mqtt3cs"],
+)
+
+cc_test(
+    name = "test_package_shared",
+    size = "small",
+    srcs = ["test_package/test_package.c"],
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [":mqtt3cs_shared"],
 )
 
 # Use the test entry points in src/CMakeLists.txt with and without TLS.
@@ -207,7 +176,10 @@ cc_test(
         "src/Base64.h",
     ],
     linkopts = _LINKOPTS,
-    local_defines = _LOCAL_DEFINES + ["BASE64_TEST"],
+    local_defines = [
+        "OPENSSL",
+        "BASE64_TEST",
+    ],
     tags = ["manual"],
     deps = _DEPS,
 )
@@ -237,7 +209,10 @@ cc_test(
         "src/SHA1.c",
         "src/SHA1.h",
     ],
-    local_defines = _LOCAL_DEFINES + ["SHA1_TEST"],
+    local_defines = [
+        "OPENSSL",
+        "SHA1_TEST",
+    ],
     tags = ["manual"],
     deps = _DEPS,
 )
