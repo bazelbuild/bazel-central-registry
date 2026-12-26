@@ -120,7 +120,9 @@
 
 #define gid_t short
 #define id_t short
+#if !defined(__MINGW32__)
 #define mode_t unsigned short
+#endif
 #define pid_t int
 #define ssize_t int64_t
 #define uid_t short
