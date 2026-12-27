@@ -1,0 +1,83 @@
+module(
+    name = "tpp_service",
+    # Stamped before the release tag by scripts/set-version.sh.
+    version = "0.9.1",
+)
+
+# tpp_service: protoc-gen-service, the kiln plugin that turns AIP resources
+# into gRPC servers, and the service.v1 options it reads.
+#
+# Depend on it with bazel_dep(name = "tpp_service", version = "X.Y.Z"):
+#
+#     @tpp_service//protoc-gen-service                  the plugin (go_binary)
+#     @tpp_service//protoc-gen-service/bazel:kiln       the kiln the plugin runs
+#     @tpp_service//protoc-gen-service/bazel:defs.bzl   service_compile
+#     @tpp_service//protobuf/service/v1:servicepbv1_proto   service.v1 options
+#     @tpp_service//protobuf/service/v1:servicepbv1_go_proto   their Go code
+#         (package github.com/the-protobuf-project/service/plugin/pb/servicepbv1)
+#
+# Its version is the release version of the whole repository (the Go module
+# github.com/the-protobuf-project/service, the binaries and the BSR label).
+
+bazel_dep(name = "rules_go", version = "0.66.0")
+bazel_dep(name = "gazelle", version = "0.55.0")
+bazel_dep(name = "protobuf", version = "37.0")
+
+bazel_dep(name = "platforms", version = "1.1.0")
+
+# The plugin helpers (@tpp_kiln.abi//go/plugin and the rest), at the version
+# of the kiln that the plugin is tested with.
+bazel_dep(name = "tpp_kiln.abi", version = "0.4.4")
+
+# The Go modules that go.mod requires. The kiln helpers come from
+# tpp_kiln.abi, not from here (see the gazelle:resolve lines in BUILD.bazel).
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
+go_deps.from_file(go_mod = "//:go.mod")
+use_repo(
+    go_deps,
+    "in_gopkg_yaml_v3",
+    "org_golang_google_protobuf",
+)
+
+# The plugin needs Go 1.27 (go.mod, and tpp_kiln.abi imports encoding/json/v2),
+# which is newer than the SDK rules_go picks by default. Not a dev dependency,
+# so a module that depends on tpp_service builds the plugin without declaring
+# an SDK. Measured with tpp_kiln.abi 0.4.4 from the registry (Bazel 8.x and
+# 9.x, a consumer whose MODULE.bazel has only bazel_dep(tpp_service)): with this
+# line the plugin and @tpp_kiln.abi//go/... build; without it they fail to
+# compile (encoding/json/jsontext not found, rules_go's default SDK is used,
+# although tpp_kiln.abi declares a Go 1.27 SDK, kiln#87 not fixed for that
+# consumer). A consumer that lists rules_go itself before tpp_service fails
+# with or without this line unless it declares its own Go 1.27 SDK (as
+# e2e/MODULE.bazel does).
+go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
+go_sdk.download(version = "1.27.5")
+
+# kiln is not in the registry, and the plugin runs it (it asks kiln for the
+# API graph and the facts). These are the release binaries, pinned by the
+# sha256 in the release's SHA256SUMS. They are NOT dev-only: a module that
+# depends on tpp_service gets them through
+# @tpp_service//protoc-gen-service/bazel:kiln.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+KILN_VERSION = "0.4.4"
+
+KILN_SHA256 = {
+    "darwin-amd64": "107f9aa6eb3fcf6297b1780017e24f2a50a95abcb8e4ee1f3a4ee19ec7191f7e",
+    "darwin-arm64": "d804b1073d0922b6f56cf75c33b7254379d681544b4d0e777798ed93646f0ecf",
+    "linux-amd64": "5bcc3d76b520e549b346d77a1f388a29b7c660cc50cc1176e2049df85042c5b6",
+    "linux-arm64": "a14165ab4dbec2c98aadec9f38b4dcfccd768fd117b74482c88a3b199b2192d5",
+}
+
+[
+    http_archive(
+        name = "kiln_" + platform.replace("-", "_"),
+        build_file_content = 'exports_files(["kiln"])',
+        sha256 = sha256,
+        urls = ["https://github.com/the-protobuf-project/kiln/releases/download/v{v}/kiln-v{v}-{p}.tar.gz".format(
+            p = platform,
+            v = KILN_VERSION,
+        )],
+    )
+    for platform, sha256 in KILN_SHA256.items()
+]
