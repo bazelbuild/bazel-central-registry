@@ -1,0 +1,65 @@
+"""tpp_bridge: protoc-gen-bridge, the kiln plugin that writes the converters
+and adapters between a gRPC service and the SDK of the REST API it answers
+from.
+
+Depend on it with bazel_dep(name = "tpp_bridge", version = "X.Y.Z"):
+
+    @tpp_bridge//protoc-gen-bridge      the plugin (rust_binary)
+    @tpp_bridge//bazel:bridge.bzl       bridge_gen, the rule that runs it
+                                        through kiln
+
+Each release from v0.3.0 on is sent to the Bazel Central Registry.
+"""
+
+module(
+    name = "tpp_bridge",
+    version = "0.3.0",
+)
+
+bazel_dep(name = "rules_rust", version = "0.75.0")
+
+# The crates of protoc-gen-bridge/Cargo.toml, at the versions of its
+# Cargo.lock, so that Bazel and Cargo build the plugin from the same sources.
+# kiln-abi is one of them. After changing Cargo.toml, run:
+#   CARGO_BAZEL_REPIN=1 bazel build //protoc-gen-bridge
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+crate.from_cargo(
+    # The name is unique across modules: protobuf already uses "crates".
+    name = "bridge_crates",
+    cargo_lockfile = "//protoc-gen-bridge:Cargo.lock",
+    # What a module that depends on this one resolves the crates from.
+    lockfile = "//protoc-gen-bridge/bazel:Cargo.Bazel.lock",
+    manifests = ["//protoc-gen-bridge:Cargo.toml"],
+)
+use_repo(crate, "bridge_crates")
+
+# Development only: none of this reaches a module that depends on tpp_bridge.
+
+bazel_dep(name = "platforms", version = "1.1.0", dev_dependency = True)
+
+# kiln is not in the registry. The golden test runs the release binary,
+# pinned by the sha256 in the release's SHA256SUMS.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+KILN_VERSION = "0.4.5"
+
+KILN_SHA256 = {
+    "darwin-amd64": "b95684695a7166c273b204626f7a22935915093f226a753a3baa1bc87074b14e",
+    "darwin-arm64": "be8a1eb8ac8c21a6008c6ed20a4ba048c76716e4d3cb3f0f986c3a7d488f4fc3",
+    "linux-amd64": "bd5e7e50ae4959ab32757892fddaecfa66a28c4364aaf6034299aa571b2681d5",
+    "linux-arm64": "1820cc5849f940a5fbc2970e905a3e3870ab3fb0e114aacfec6ae3d88c12e9a8",
+}
+
+[
+    http_archive(
+        name = "kiln_" + platform.replace("-", "_"),
+        build_file_content = 'exports_files(["kiln"])',
+        dev_dependency = True,
+        sha256 = sha256,
+        urls = ["https://github.com/the-protobuf-project/kiln/releases/download/v{v}/kiln-v{v}-{p}.tar.gz".format(
+            p = platform,
+            v = KILN_VERSION,
+        )],
+    )
+    for platform, sha256 in KILN_SHA256.items()
+]
