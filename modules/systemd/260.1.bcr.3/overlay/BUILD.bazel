@@ -14,6 +14,9 @@ its respective version script (libudev.sym / libsystemd.sym).
 
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
+load("@rules_cc_autoconf//autoconf:autoconf.bzl", "autoconf")
+load("@rules_cc_autoconf//autoconf:autoconf_hdr.bzl", "autoconf_hdr")
+load("@rules_cc_autoconf//autoconf:checks.bzl", "checks")
 load("@rules_license//rules:license.bzl", "license")
 load("@rules_python//python:py_binary.bzl", "py_binary")
 load("//:codegen.bzl", "cc_macro_list")
@@ -29,12 +32,52 @@ license(
 )
 
 # Things Bazel can't infer the way meson does: feature-test setup and
-# the inclusion of the hand-curated config.h.
+# the inclusion of the generated config.h.
 BAZEL_COPTS = [
     "-D_FILE_OFFSET_BITS=64",
     "-include",
-    "$(execpath :config.h)",
+    "$(execpath :config_h)",
 ]
+
+_LIBC_FUNCS = [
+    ("epoll_pwait2", "HAVE_EPOLL_PWAIT2"),
+    ("fsconfig", "HAVE_FSCONFIG"),
+    ("fsmount", "HAVE_FSMOUNT"),
+    ("fsopen", "HAVE_FSOPEN"),
+    ("mount_setattr", "HAVE_MOUNT_SETATTR"),
+    ("move_mount", "HAVE_MOVE_MOUNT"),
+    ("open_tree", "HAVE_OPEN_TREE"),
+    ("sched_setattr", "HAVE_SCHED_SETATTR"),
+]
+
+autoconf(
+    name = "autoconf",
+    checks = [
+        checks.AC_CHECK_FUNC(
+            fn,
+            name = "ac_cv_func_" + fn,
+            define = False,
+        )
+        for fn, _ in _LIBC_FUNCS
+    ] + [
+        checks.AC_DEFINE(
+            macro,
+            condition = "ac_cv_func_" + fn,
+            if_false = "0",
+            if_true = "1",
+        )
+        for fn, macro in _LIBC_FUNCS
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+autoconf_hdr(
+    name = "config_h",
+    out = "config.h",
+    template = "config.h.in",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":autoconf"],
+)
 
 # Cross-compat between gcc and clang. UPSTREAM_MESON_COPTS below contains
 # both gcc-only (`-Wlogical-op`, `-Wsuggest-attribute=noreturn`, ...) and
@@ -349,7 +392,7 @@ cc_library(
             "src/basic/filesystem-sets.c",
         ],
     ) + [
-        "config.h",
+        ":config_h",
         ":gen_filesystem_sets_c",
     ],
     hdrs = glob([
