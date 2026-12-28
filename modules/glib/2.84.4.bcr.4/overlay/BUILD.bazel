@@ -1,6 +1,5 @@
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 
@@ -13,6 +12,11 @@ license(
 )
 
 exports_files(["COPYING"])
+
+exports_files(
+    ["shared.lds"],
+    visibility = ["//:__subpackages__"],
+)
 
 UPSTREAM_VERSION = module_version().split(".bcr.", 1)[0]
 
@@ -64,34 +68,3 @@ config_setting(
     flag_values = {"@rules_cc//cc/compiler:compiler": "clang"},
     visibility = ["//:__subpackages__"],
 )
-
-# Shared versions of the libraries, for Linux. To use them in a program, add the ones it needs to
-# dynamic_deps and keep the normal targets, such as //glib, in deps. They look for each other in
-# their own directory, so install them together.
-[
-    cc_shared_library(
-        name = lib + "_shared",
-        additional_linker_inputs = ["shared.lds"],
-        dynamic_deps = [":%s_shared" % dep for dep in dynamic_deps],
-        exports_filter = ["//%s:__subpackages__" % lib],
-        shared_lib_name = "lib/lib%s-2.0.so.0" % lib,
-        target_compatible_with = ["@platforms//os:linux"],
-        user_link_flags = [
-            "-Wl,-soname,lib%s-2.0.so.0" % lib,
-            "-Wl,-rpath,$ORIGIN",
-            "-Wl,--version-script=$(location shared.lds)",
-        ],
-        visibility = ["//visibility:public"],
-        deps = ["//" + lib],
-    )
-    for lib, dynamic_deps in {
-        "gio": [
-            "glib",
-            "gmodule",
-            "gobject",
-        ],
-        "glib": [],
-        "gmodule": ["glib"],
-        "gobject": ["glib"],
-    }.items()
-]
