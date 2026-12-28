@@ -1,0 +1,229 @@
+# Hand-written replacement for OCCT's CMake build covering FoundationClasses,
+# ModelingData, ModelingAlgorithms, headless Visualization (TKService, TKV3d),
+# ApplicationFramework (TKCDF, TKLCAF, TKCAF, TKVCAF), and DataExchange
+# (TKDE, TKXSBase, TKXCAF, TKDESTEP, TKDEIGES). Optional GUI/external
+# dependencies (OpenGL, X11, FreeType, FreeImage, FFmpeg, TBB, Draw) are not
+# enabled. See occt.bzl for how the src/<Module>/<Toolkit>/<Package>/ layout
+# is mapped onto cc_library targets.
+
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//:occt.bzl", "occt_headers", "occt_library")
+
+string_flag(
+    name = "cxx_standard",
+    build_setting_default = "c++17",
+    values = [
+        "c++17",
+        "c++20",
+        "c++23",
+        "toolchain",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+[
+    config_setting(
+        name = "cxx_standard_" + std,
+        flag_values = {":cxx_standard": std},
+        visibility = ["//visibility:public"],
+    )
+    for std in [
+        "c++17",
+        "c++20",
+        "c++23",
+        "toolchain",
+    ]
+]
+
+[
+    config_setting(
+        name = "_{}_cxx_standard_{}".format(
+            compiler.replace("-", "_"),
+            std,
+        ),
+        flag_values = {
+            ":cxx_standard": std,
+            "@rules_cc//cc/compiler:compiler": compiler,
+        },
+    )
+    for std in [
+        "c++17",
+        "c++20",
+        "c++23",
+    ]
+    for compiler in [
+        "clang-cl",
+        "msvc-cl",
+    ]
+]
+
+ALL_TOOLKITS = {
+    "FoundationClasses": [
+        "TKernel",
+        "TKMath",
+    ],
+    "ModelingData": [
+        "TKG2d",
+        "TKG3d",
+        "TKGeomBase",
+        "TKBRep",
+    ],
+    "ModelingAlgorithms": [
+        "TKGeomAlgo",
+        "TKTopAlgo",
+        "TKPrim",
+        "TKBO",
+        "TKBool",
+        "TKHLR",
+        "TKFillet",
+        "TKOffset",
+        "TKFeat",
+        "TKMesh",
+        "TKShHealing",
+    ],
+    "Visualization": [
+        "TKService",
+        "TKV3d",
+    ],
+    "ApplicationFramework": [
+        "TKCDF",
+        "TKLCAF",
+        "TKCAF",
+        "TKVCAF",
+    ],
+    "DataExchange": [
+        "TKDE",
+        "TKXSBase",
+        "TKXCAF",
+        "TKDESTEP",
+        "TKDEIGES",
+    ],
+}
+
+# Standard_Version.hxx is the only header the upstream build generates.
+expand_template(
+    name = "standard_version",
+    out = "generated/Standard_Version.hxx",
+    substitutions = {
+        "@OCCT_VERSION_DATE@": "2025",
+        "@OCC_VERSION_MAJOR@": "8",
+        "@OCC_VERSION_MINOR@": "0",
+        "@OCC_VERSION_MAINTENANCE@": "1",
+        "@SET_OCC_VERSION_DEVELOPMENT@": "",
+    },
+    template = "adm/templates/Standard_Version.hxx.in",
+)
+
+occt_headers(
+    name = "headers",
+    generated_hdrs = [":standard_version"],
+    toolkits = ALL_TOOLKITS,
+)
+
+occt_library(
+    name = "foundation_classes",
+    toolkits = {"FoundationClasses": ALL_TOOLKITS["FoundationClasses"]},
+    visibility = ["//visibility:public"],
+    deps = [":headers"],
+)
+
+occt_library(
+    name = "modeling_data",
+    toolkits = {"ModelingData": ALL_TOOLKITS["ModelingData"]},
+    visibility = ["//visibility:public"],
+    deps = [
+        ":foundation_classes",
+        ":headers",
+    ],
+)
+
+occt_library(
+    name = "modeling_algorithms",
+    toolkits = {"ModelingAlgorithms": ALL_TOOLKITS["ModelingAlgorithms"]},
+    visibility = ["//visibility:public"],
+    deps = [
+        ":headers",
+        ":modeling_data",
+    ],
+)
+
+cc_library(
+    name = "occt",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":headers",
+        ":modeling_algorithms",
+    ],
+)
+
+occt_library(
+    name = "visualization_headless",
+    toolkits = {"Visualization": ALL_TOOLKITS["Visualization"]},
+    visibility = ["//visibility:public"],
+    deps = [
+        ":headers",
+        ":modeling_algorithms",
+    ],
+)
+
+occt_library(
+    name = "application_framework",
+    toolkits = {"ApplicationFramework": ALL_TOOLKITS["ApplicationFramework"]},
+    visibility = ["//visibility:public"],
+    deps = [
+        ":headers",
+        ":modeling_algorithms",
+        ":visualization_headless",
+    ],
+)
+
+occt_library(
+    name = "data_exchange_base",
+    toolkits = {
+        "DataExchange": [
+            "TKDE",
+            "TKXSBase",
+            "TKXCAF",
+        ],
+    },
+    visibility = ["//visibility:public"],
+    deps = [
+        ":application_framework",
+        ":headers",
+        ":modeling_algorithms",
+        ":visualization_headless",
+    ],
+)
+
+occt_library(
+    name = "step",
+    toolkits = {"DataExchange": ["TKDESTEP"]},
+    visibility = ["//visibility:public"],
+    deps = [
+        ":data_exchange_base",
+        ":headers",
+    ],
+)
+
+occt_library(
+    name = "iges",
+    toolkits = {"DataExchange": ["TKDEIGES"]},
+    visibility = ["//visibility:public"],
+    deps = [
+        ":data_exchange_base",
+        ":headers",
+    ],
+)
+
+cc_library(
+    name = "data_exchange",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":data_exchange_base",
+        ":headers",
+        ":iges",
+        ":step",
+    ],
+)
