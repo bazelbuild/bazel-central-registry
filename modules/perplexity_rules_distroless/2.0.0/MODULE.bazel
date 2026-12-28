@@ -1,0 +1,117 @@
+module(
+    name = "perplexity_rules_distroless",
+    version = "2.0.0",
+    bazel_compatibility = [">=9.0.0"],
+    compatibility_level = 2,
+)
+
+bazel_dep(name = "bazel_skylib", version = "1.5.0")
+bazel_dep(name = "platforms", version = "0.0.10")
+
+# Only for `//sysroot`.
+bazel_dep(name = "rules_cc", version = "0.2.8")
+
+# The prebuilt tool. Bazel only fetches the one for the execution platform, and none
+# if another toolchain is selected.
+distroless_toolchains = use_extension("//distroless/toolchain:extensions.bzl", "distroless_toolchains")
+use_repo(
+    distroless_toolchains,
+    "distroless_tool_darwin_amd64",
+    "distroless_tool_darwin_arm64",
+    "distroless_tool_linux_amd64",
+    "distroless_tool_linux_arm64",
+    "distroless_tool_windows_amd64",
+)
+
+register_toolchains("//distroless/toolchain:all")
+
+# Dev dependencies
+bazel_dep(name = "gazelle", version = "0.51.3", dev_dependency = True, repo_name = "bazel_gazelle")
+bazel_dep(name = "bazel_skylib_gazelle_plugin", version = "1.9.2", dev_dependency = True)
+bazel_dep(name = "buildifier_prebuilt", version = "8.0.1", dev_dependency = True)
+
+# The tests make their inputs, and check the outputs, with another implementation of tar.
+bazel_dep(name = "tar.bzl", version = "0.10.7", dev_dependency = True)
+
+tar_toolchains = use_extension("@tar.bzl//tar:extensions.bzl", "toolchains", dev_dependency = True)
+use_repo(tar_toolchains, "bsd_tar_toolchains")
+
+test_apt = use_extension("//apt:extensions.bzl", "apt", dev_dependency = True)
+test_apt.from_lock(
+    name = "apt_test",
+    lock = "//apt/tests:testdata/packages.lock.json",
+    manifest = "//apt/tests:testdata/packages.yaml",
+)
+test_apt.from_lock(
+    name = "apt_test_no_lock",
+    lock = "//apt/tests:testdata/does_not_exist.lock.json",
+    manifest = "//apt/tests:testdata/packages.yaml",
+)
+use_repo(test_apt, "apt_test", "apt_test_no_lock")
+
+test_sysroot = use_extension("//sysroot:extensions.bzl", "sysroot", dev_dependency = True)
+test_sysroot.from_lock(
+    name = "sysroot_test",
+    lock = "//sysroot/tests:testdata/packages.lock.json",
+)
+use_repo(test_sysroot, "sysroot_test")
+
+# Builds `//tools/distroless`, and the Gazelle plugin for it. Only for this repository:
+# the rules use a released binary, so that their users need no Rust or C++ toolchain.
+bazel_dep(name = "gazelle_rs", version = "1.5.0", dev_dependency = True)
+bazel_dep(name = "rules_go", version = "0.65.0", dev_dependency = True)
+
+# This version of rules_rs gives build scripts wrong paths with later versions of llvm.
+bazel_dep(name = "llvm", version = "0.8.27", dev_dependency = True)
+bazel_dep(name = "rules_rs", version = "0.1.3", dev_dependency = True)
+
+rust_toolchains = use_extension("@rules_rs//rs/toolchains:module_extension.bzl", "toolchains", dev_dependency = True)
+rust_toolchains.toolchain(
+    # Short, since the linker on Windows opens no paths longer than 259 characters.
+    name = "rust",
+    edition = "2024",
+    # Keep in sync with tools/distroless/rust-toolchain.toml.
+    version = "1.101.0",
+)
+use_repo(rust_toolchains, "rust")
+
+# The rules_rust_prost extension of rules_rs does not work as a dev dependency.
+rules_rust = use_extension("@rules_rs//rs:rules_rust.bzl", "rules_rust", dev_dependency = True)
+use_repo(rules_rust, "rules_rust")
+
+go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk", dev_dependency = True)
+go_sdk.download(version = "1.26.7")
+
+register_toolchains(
+    "@llvm//toolchain:all",
+    "@rules_rust//extensions/prost:default_prost_toolchain",
+    "@rust//...",
+    dev_dependency = True,
+)
+
+# Visual Studio, which .bazelrc selects on Windows.
+cc_configure = use_extension("@rules_cc//cc:extensions.bzl", "cc_configure_extension", dev_dependency = True)
+use_repo(cc_configure, "local_config_cc_toolchains")
+
+crate = use_extension("@rules_rs//rs:extensions.bzl", "crate", dev_dependency = True)
+crate.from_cargo(
+    name = "distroless_tool_crates",
+    cargo_lock = "//tools/distroless:Cargo.lock",
+    cargo_toml = "//tools/distroless:Cargo.toml",
+    platform_triples = [
+        "aarch64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+    ],
+)
+
+# Without this, `__FILE__` adds the path of the build directory to the binary, which
+# rules_rs does not allow.
+crate.annotation_select(
+    build_script_env = {"CFLAGS": "/d1trimfile:$${pwd}"},
+    crate = "aws-lc-sys",
+    triples = ["x86_64-pc-windows-msvc"],
+)
+use_repo(crate, "distroless_tool_crates")
