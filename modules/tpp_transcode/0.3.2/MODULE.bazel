@@ -1,0 +1,86 @@
+module(
+    name = "tpp_transcode",
+    # Stamped before the release tag by scripts/set-version.sh.
+    version = "0.3.2",
+)
+
+# tpp_transcode: protoc-gen-transcode, the kiln plugin that turns google.api.http rules
+# into HTTP/JSON and WebSocket routes.
+#
+# Depend on it with bazel_dep(name = "tpp_transcode", version = "X.Y.Z"):
+#
+#     @tpp_transcode//protoc-gen-transcode                  the plugin (go_binary)
+#     @tpp_transcode//protoc-gen-transcode/bazel:kiln       the kiln the plugin runs
+#     @tpp_transcode//protoc-gen-transcode/bazel:defs.bzl   http_compile
+#
+# The routes it writes for Go call github.com/the-protobuf-project/runtime-go/transcode;
+# a module gets it from its own go.mod through gazelle's go_deps (see e2e/).
+#
+# Its version is the release version of the whole repository (the Go module
+# github.com/the-protobuf-project/transcode, the binaries and the BSR label).
+
+bazel_dep(name = "rules_go", version = "0.66.0")
+bazel_dep(name = "gazelle", version = "0.55.0")
+bazel_dep(name = "protobuf", version = "37.0")
+
+# google/api (annotations.proto, http.proto) for the protos that carry
+# google.api.http rules: e2e/ and the tests of the generators use them.
+bazel_dep(name = "googleapis", version = "0.0.0-20261020-14a161a9")
+bazel_dep(name = "platforms", version = "1.1.0")
+
+# The plugin helpers (@tpp_kiln.abi//go/plugin and the rest), at the version
+# of the kiln that the plugin is tested with.
+bazel_dep(name = "tpp_kiln.abi", version = "0.4.2")
+
+# The Go modules that go.mod requires. The kiln helpers come from
+# tpp_kiln.abi, not from here (see the gazelle:resolve lines in BUILD.bazel).
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
+go_deps.from_file(go_mod = "//:go.mod")
+use_repo(
+    go_deps,
+    "in_yaml_go_yaml_v3",
+    "org_golang_google_protobuf",
+)
+
+# The plugin needs Go 1.27 (go.mod, and tpp_kiln.abi imports encoding/json/v2),
+# which is newer than the SDK rules_go picks by default. Not a dev dependency,
+# so a module that depends on tpp_transcode builds the plugin without declaring
+# an SDK. If that module declares its own SDK, its SDK is registered first and
+# wins; the plugin then builds only if that SDK is Go 1.27 or newer.
+# Still needed with tpp_kiln.abi 0.4.2, which declares a Go 1.27 SDK itself
+# (kiln#79): that SDK is registered after rules_go's default (1.26) whenever
+# rules_go comes earlier in the module order, as it does here (rules_go is
+# declared above tpp_kiln.abi) and in a consumer that lists rules_go itself.
+# Measured: without this line a consumer of tpp_transcode fails to compile
+# @tpp_kiln.abi//go/plugin (encoding/json/v2) on Bazel 8.x and 9.x.
+go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
+go_sdk.download(version = "1.27.5")
+
+# kiln is not in the registry, and the plugin runs it (it asks kiln for the
+# API graph and the facts). These are the release binaries, pinned by the
+# sha256 in the release's SHA256SUMS. They are NOT dev-only: a module that
+# depends on tpp_transcode gets them through
+# @tpp_transcode//protoc-gen-transcode/bazel:kiln.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+KILN_VERSION = "0.4.2"
+
+KILN_SHA256 = {
+    "darwin-amd64": "dc8bb05baeb337c8ea5288b282d242748c891f506bbd6261ba3085901d59b2f1",
+    "darwin-arm64": "33d4ab00802d73b5cb281c0011da35f012d39533c73f393e1d281f417d9fa1fb",
+    "linux-amd64": "794fdacfb6548f96aa77b12912af254a2b7c6f383f833a40c40a9e7bcfc18d96",
+    "linux-arm64": "0e9a3d44f10608e09270bff27aa152518bcd085be2524247bdc8bfd17468b31f",
+}
+
+[
+    http_archive(
+        name = "kiln_" + platform.replace("-", "_"),
+        build_file_content = 'exports_files(["kiln"])',
+        sha256 = sha256,
+        urls = ["https://github.com/the-protobuf-project/kiln/releases/download/v{v}/kiln-v{v}-{p}.tar.gz".format(
+            p = platform,
+            v = KILN_VERSION,
+        )],
+    )
+    for platform, sha256 in KILN_SHA256.items()
+]
