@@ -1,0 +1,71 @@
+module(
+    name = "tpp_sdk",
+    # Stamped before the release tag by scripts/set-version.sh.
+    version = "0.4.0",
+)
+
+# tpp_sdk: protoc-gen-sdk, the kiln plugin that generates a Stainless-style SDK
+# repository per language from an AIP API, on top of Google's GAPIC generators.
+#
+# Depend on it with bazel_dep(name = "tpp_sdk", version = "X.Y.Z"):
+#
+#     @tpp_sdk//protoc-gen-sdk                   the plugin (go_binary)
+#     @tpp_sdk//protoc-gen-sdk/bazel:kiln        the kiln the plugin runs
+#     @tpp_sdk//protoc-gen-sdk/bazel:defs.bzl    sdk_compile
+#
+# Its version is the release version of the whole repository (the Go module
+# github.com/the-protobuf-project/sdk and the binaries).
+
+bazel_dep(name = "rules_go", version = "0.66.0")
+bazel_dep(name = "gazelle", version = "0.55.0")
+bazel_dep(name = "protobuf", version = "37.0")
+bazel_dep(name = "platforms", version = "1.1.0")
+
+# The plugin helpers (@tpp_kiln.abi//go/plugin and the rest), at the version
+# of the kiln that the plugin is tested with (plugin/version.KilnVersion).
+bazel_dep(name = "tpp_kiln.abi", version = "0.4.4")
+
+# The Go modules that go.mod requires. The kiln helpers come from
+# tpp_kiln.abi, not from here: gazelle resolves their import path to
+# @tpp_kiln.abi//go/... (see the comment in BUILD.bazel).
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
+go_deps.from_file(go_mod = "//:go.mod")
+use_repo(go_deps, "com_github_iancoleman_strcase", "in_gopkg_yaml_v3", "org_golang_google_genproto_googleapis_api", "org_golang_google_protobuf")
+
+# go.mod says go 1.27.0 (and tpp_kiln.abi imports encoding/json/v2), which is
+# newer than the SDK rules_go 0.66.0 picks by default (1.26.7). Measured: without
+# this declaration gazelle's go_deps stops with "In @@//:go.mod, go version is
+# 1.27.0, but Bazel is using 1.26.7". Not a dev dependency, so a module that
+# depends on tpp_sdk builds the plugin without declaring an SDK; if that module
+# declares its own, it must be Go 1.27 or newer.
+go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
+go_sdk.download(version = "1.27.5")
+
+# kiln is not in the registry as a program, and the plugin runs it (it asks
+# kiln for the API graph and the facts). These are the release binaries,
+# pinned by the sha256 in the release's SHA256SUMS (the same four as
+# .github/actions/setup-kiln/action.yaml). They are not dev-only: a module that
+# depends on tpp_sdk gets them through @tpp_sdk//protoc-gen-sdk/bazel:kiln.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+KILN_VERSION = "0.4.4"
+
+KILN_SHA256 = {
+    "darwin-amd64": "107f9aa6eb3fcf6297b1780017e24f2a50a95abcb8e4ee1f3a4ee19ec7191f7e",
+    "darwin-arm64": "d804b1073d0922b6f56cf75c33b7254379d681544b4d0e777798ed93646f0ecf",
+    "linux-amd64": "5bcc3d76b520e549b346d77a1f388a29b7c660cc50cc1176e2049df85042c5b6",
+    "linux-arm64": "a14165ab4dbec2c98aadec9f38b4dcfccd768fd117b74482c88a3b199b2192d5",
+}
+
+[
+    http_archive(
+        name = "kiln_" + platform.replace("-", "_"),
+        build_file_content = 'exports_files(["kiln"])',
+        sha256 = sha256,
+        urls = ["https://github.com/the-protobuf-project/kiln/releases/download/v{v}/kiln-v{v}-{p}.tar.gz".format(
+            p = platform,
+            v = KILN_VERSION,
+        )],
+    )
+    for platform, sha256 in KILN_SHA256.items()
+]
