@@ -1,0 +1,67 @@
+load("@duckdb//:extension.bzl", "duckdb_static_extension")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+# The optional extensions whose flags are on.
+LINKED_EXTENSIONS = select({
+    "@duckdb//:autocomplete_enabled": ["autocomplete"],
+    "//conditions:default": [],
+}) + select({
+    "@duckdb//:icu_enabled": ["icu"],
+    "//conditions:default": [],
+}) + select({
+    "@duckdb//:json_enabled": ["json"],
+    "//conditions:default": [],
+}) + select({
+    "@duckdb//:parquet_enabled": ["parquet"],
+    "//conditions:default": [],
+}) + select({
+    "@duckdb//:tpcds_enabled": ["tpcds"],
+    "//conditions:default": [],
+}) + select({
+    "@duckdb//:tpch_enabled": ["tpch"],
+    "//conditions:default": [],
+})
+
+COPTS = select({
+    # DuckDB takes UTF-8 strings, and MSVC encodes string literals in the system code
+    # page unless told otherwise.
+    "@platforms//os:windows": ["/utf-8"],
+    "//conditions:default": [],
+})
+
+# Opens a database, runs queries and checks which extensions are loaded. The arguments
+# name the linked extensions; the test fails unless exactly those are loaded.
+cc_test(
+    name = "smoke_test",
+    srcs = ["smoke_test.cc"],
+    args = LINKED_EXTENSIONS,
+    copts = COPTS,
+    deps = ["@duckdb"],
+)
+
+# The same test linked against the shared library instead of statically.
+cc_test(
+    name = "smoke_shared_test",
+    srcs = ["smoke_test.cc"],
+    args = LINKED_EXTENSIONS,
+    copts = COPTS,
+    deps = ["@duckdb//:duckdb_shared"],
+)
+
+# An extension built from source and linked into a program.
+duckdb_static_extension(
+    name = "hello",
+    srcs = ["hello_extension.cc"],
+    copts = COPTS,
+    extension_version = "1.2.3",
+)
+
+cc_test(
+    name = "hello_extension_test",
+    srcs = ["hello_extension_test.cc"],
+    copts = COPTS,
+    deps = [
+        ":hello",
+        "@duckdb",
+    ],
+)

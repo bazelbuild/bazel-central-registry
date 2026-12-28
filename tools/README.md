@@ -54,6 +54,19 @@ options:
                         to skip the attestations check. This flag can be repeated to skip multiple validations.
 ```
 
+## toolchain_registrations.py
+
+A script that checks that a module's non-dev toolchain registrations are for toolchain types the module owns. It expands the registrations with `bazel mod show_toolchains` in a workspace whose root module depends on the module, which runs the module's extensions and repo rules. The command is available as of Bazel 9.4.0, so the script runs Bazel at `BAZEL_VERSION` through Bazelisk. The BCR presubmit runs it in a separate job for each module version. If it finds registrations for types the module doesn't own, it exits with 1. Registrations that Bazel can't analyze are reported, but don't fail the check.
+```
+usage: bazel run //tools:toolchain_registrations -- [-h] [--registry REGISTRY] --check MODULE@VERSION
+
+options:
+  -h, --help            show this help message and exit
+  --registry REGISTRY   Specify the root path of the registry (default: the current working directory).
+  --check MODULE@VERSION
+                        Check the given module version. This flag can be repeated.
+```
+
 ## print_all_src_urls.py
 
 Print the list of source archive URLs of all modules in the BCR.

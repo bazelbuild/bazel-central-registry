@@ -1,0 +1,56 @@
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load(":transition.bzl", "with_settings_test")
+
+config_setting(
+    name = "tls_openssl",
+    flag_values = {"@openldap//:tls": "openssl"},
+    visibility = ["//visibility:private"],
+)
+
+cc_test(
+    name = "ber_round_trip_test",
+    size = "small",
+    srcs = ["ber_round_trip_test.c"],
+    deps = ["@openldap//:lber"],
+)
+
+cc_test(
+    name = "ldap_api_test",
+    size = "small",
+    srcs = ["ldap_api_test.c"],
+    # libldap then skips ldap.conf, ldaprc and LDAP* variables, so host configuration can't change the result.
+    env = {"LDAPNOINIT": "1"},
+    deps = ["@openldap"],
+)
+
+cc_test(
+    name = "tls_option_test",
+    size = "small",
+    srcs = ["tls_option_test.c"],
+    env = {"LDAPNOINIT": "1"},
+    local_defines = select({
+        ":tls_openssl": ["EXPECT_OPENSSL=1"],
+        "//conditions:default": ["EXPECT_OPENSSL=0"],
+    }),
+    deps = ["@openldap"],
+)
+
+# Every test above also runs under each of these flag sets, as <test>_<suffix>.
+SETTINGS = {
+    "tls_no": {"@openldap//:tls": "no"},
+}
+
+[
+    with_settings_test(
+        name = "{}_{}".format(test, suffix),
+        size = "small",
+        settings = settings,
+        test = ":" + test,
+    )
+    for test in [
+        "ber_round_trip_test",
+        "ldap_api_test",
+        "tls_option_test",
+    ]
+    for suffix, settings in SETTINGS.items()
+]

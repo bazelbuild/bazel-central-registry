@@ -1,0 +1,311 @@
+diff --git a/BUILD b/BUILD
+index b395888..5e285ee 100644
+--- a/BUILD
++++ b/BUILD
+@@ -30,6 +30,7 @@ load(
+     "grpc_upb_proto_reflection_library",
+     "python_config_settings",
+ )
++load("//bazel:protobuf.bzl", "upb_reflection_libs")
+ 
+ licenses(["reciprocal"])
+ 
+@@ -4816,9 +4817,8 @@ grpc_cc_library(
+         "@com_google_protobuf//upb/base",
+         "@com_google_protobuf//upb/json",
+         "@com_google_protobuf//upb/mem",
+-        "@com_google_protobuf//upb/reflection",
+         "@com_google_protobuf//upb/text",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -5723,16 +5723,7 @@ grpc_upb_proto_reflection_library(
+     deps = ["@autosharding//:autosharding_proto"],
+ )
+ 
+-WELL_KNOWN_PROTO_TARGETS = [
+-    "any",
+-    "duration",
+-    "empty",
+-    "struct",
+-    "timestamp",
+-    "wrappers",
+-]
+-
+-grpc_add_well_known_proto_upb_targets(targets = WELL_KNOWN_PROTO_TARGETS)
++grpc_add_well_known_proto_upb_targets()
+ 
+ grpc_generate_one_off_targets()
+ 
+diff --git a/bazel/grpc_build_system.bzl b/bazel/grpc_build_system.bzl
+index b1df598..05f5d74 100644
+--- a/bazel/grpc_build_system.bzl
++++ b/bazel/grpc_build_system.bzl
+@@ -43,6 +43,7 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
+ load("//bazel:cc_grpc_library.bzl", "cc_grpc_library")
+ load("//bazel:copts.bzl", "GRPC_DEFAULT_COPTS")
+ load("//bazel:experiments.bzl", "EXPERIMENTS", "EXPERIMENT_ENABLES", "EXPERIMENT_POLLERS")
++load("//bazel:protobuf.bzl", "well_known_proto_upb_targets")
+ load("//bazel:test_experiments.bzl", "TEST_EXPERIMENTS", "TEST_EXPERIMENT_ENABLES", "TEST_EXPERIMENT_POLLERS")
+ 
+ # The set of pollers to test against if a test exercises polling
+@@ -899,9 +900,9 @@ def grpc_upb_proto_library(name, deps):
+ def grpc_upb_proto_reflection_library(name, deps):
+     upb_proto_reflection_library(name = name, deps = deps)
+ 
+-def grpc_add_well_known_proto_upb_targets(targets):
++def grpc_add_well_known_proto_upb_targets():
+     """Adds well-known proto upb targets to the given targets."""
+-    for target in targets:
++    for target in well_known_proto_upb_targets():
+         grpc_upb_proto_library(
+             name = "protobuf_" + target + "_upb",
+             deps = ["@com_google_protobuf//:" + target + "_proto"],
+diff --git a/bazel/protobuf.bzl b/bazel/protobuf.bzl
+index 1f65536..cb5d767 100644
+--- a/bazel/protobuf.bzl
++++ b/bazel/protobuf.bzl
+@@ -13,6 +13,7 @@
+ # limitations under the License.
+ """Utility functions for generating protobuf code."""
+ 
++load("@com_google_protobuf//:protobuf_version.bzl", "PROTOC_VERSION")
+ load("@rules_proto//proto:defs.bzl", "ProtoInfo")
+ load(":grpc_util.bzl", "strip_extension")
+ 
+@@ -34,6 +35,27 @@ _WELL_KNOWN_PROTOS_BASE = [
+     "wrappers_proto",
+ ]
+ 
++_WELL_KNOWN_PROTOS_UPB_BASE = [
++    "any",
++    "duration",
++    "empty",
++    "struct",
++    "timestamp",
++    "wrappers",
++]
++
++def well_known_proto_upb_targets():
++    if int(PROTOC_VERSION.split(".")[0]) >= 37:
++        return ["json_enumvalue_options"] + _WELL_KNOWN_PROTOS_UPB_BASE
++    else:
++        return _WELL_KNOWN_PROTOS_UPB_BASE
++
++def upb_reflection_libs():
++    if int(PROTOC_VERSION.split(".")[0]) >= 37:
++        return ["@com_google_protobuf//upb/reflection", "@com_google_protobuf//upb/reflection:reflection_cc"]
++    else:
++        return ["@com_google_protobuf//upb/reflection"]
++
+ def well_known_proto_libs():
+     return ["@com_google_protobuf//:" + b for b in _WELL_KNOWN_PROTOS_BASE]
+ 
+diff --git a/src/core/BUILD b/src/core/BUILD
+index 9edf3aa..68fc57f 100644
+--- a/src/core/BUILD
++++ b/src/core/BUILD
+@@ -23,6 +23,7 @@ load(
+     "grpc_upb_proto_library",
+     "grpc_upb_proto_reflection_library",
+ )
++load("//bazel:protobuf.bzl", "upb_reflection_libs")
+ 
+ licenses(["reciprocal"])
+ 
+@@ -1037,8 +1038,7 @@ grpc_cc_library(
+         "//:promise_upbdefs",
+         "//src/core:function_signature",
+         "//src/core:json",
+-        "@com_google_protobuf//upb/reflection",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -6548,8 +6548,7 @@ grpc_cc_library(
+         "validation_errors",
+         "xds_common_types",
+         "//:xds_client",
+-        "@com_google_protobuf//upb/reflection",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -6566,8 +6565,7 @@ grpc_cc_library(
+         "channel_fwd",
+         "grpc_check",
+         "xds_http_filter",
+-        "@com_google_protobuf//upb/reflection",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -6604,8 +6602,7 @@ grpc_cc_library(
+         "xds_matcher_context",
+         "xds_matcher_parse",
+         "//:xds_client",
+-        "@com_google_protobuf//upb/reflection",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -6637,8 +6634,7 @@ grpc_cc_library(
+         "xds_http_filter",
+         "//:grpc_base",
+         "//:xds_client",
+-        "@com_google_protobuf//upb/reflection",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -6664,8 +6660,7 @@ grpc_cc_library(
+         "xds_common_types_parser",
+         "xds_http_filter",
+         "//:xds_client",
+-        "@com_google_protobuf//upb/reflection",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -6705,8 +6700,7 @@ grpc_cc_library(
+         "//:xds_client",
+         "@com_google_protobuf//upb/base",
+         "@com_google_protobuf//upb/message",
+-        "@com_google_protobuf//upb/reflection",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -6722,9 +6716,8 @@ grpc_cc_library(
+         "absl/strings",
+         "re2",
+         "@com_google_protobuf//upb/base",
+-        "@com_google_protobuf//upb/reflection",
+         "@com_google_protobuf//upb/message",
+-    ],
++    ] + upb_reflection_libs(),
+     tags = ["nofixdeps"],
+     deps = [
+         "channel_args",
+@@ -6787,8 +6780,7 @@ grpc_cc_library(
+         "xds_common_types_parser",
+         "xds_http_filter",
+         "//:xds_client",
+-        "@com_google_protobuf//upb/reflection",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -6865,9 +6857,8 @@ grpc_cc_library(
+         "//:xds_client",
+         "@com_google_protobuf//upb/base",
+         "@com_google_protobuf//upb/message",
+-        "@com_google_protobuf//upb/reflection",
+         "@com_google_protobuf//upb/text",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -6941,9 +6932,8 @@ grpc_cc_library(
+         "//:parse_address",
+         "//:sockaddr_utils",
+         "//:xds_client",
+-        "@com_google_protobuf//upb/reflection",
+         "@com_google_protobuf//upb/text",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -7093,8 +7083,7 @@ grpc_cc_library(
+         "xds_http_stateful_session_filter",
+         "xds_lb_policy_registry",
+         "//:xds_client",
+-        "@com_google_protobuf//upb/reflection",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -7229,9 +7218,8 @@ grpc_cc_library(
+         "//:grpc_trace",
+         "//:xds_client",
+         "@com_google_protobuf//upb/base",
+-        "@com_google_protobuf//upb/reflection",
+         "@com_google_protobuf//upb/text",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -7296,9 +7284,8 @@ grpc_cc_library(
+         "//:parse_address",
+         "//:sockaddr_utils",
+         "//:xds_client",
+-        "@com_google_protobuf//upb/reflection",
+         "@com_google_protobuf//upb/text",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -7530,8 +7517,7 @@ grpc_cc_library(
+         "@com_google_protobuf//upb/base",
+         "@com_google_protobuf//upb/json",
+         "@com_google_protobuf//upb/mem",
+-        "@com_google_protobuf//upb/reflection",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -12311,9 +12297,8 @@ grpc_cc_library(
+         "//:channelz_service_upbdefs",
+         "//:channelz_upbdefs",
+         "@com_google_protobuf//upb/mem",
+-        "@com_google_protobuf//upb/reflection",
+         "@com_google_protobuf//upb/text",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -12661,8 +12646,7 @@ grpc_cc_library(
+         "@com_google_protobuf//upb/base",
+         "@com_google_protobuf//upb/json",
+         "@com_google_protobuf//upb/mem",
+-        "@com_google_protobuf//upb/reflection",
+-    ],
++    ] + upb_reflection_libs(),
+ )
+ 
+ grpc_cc_library(
+@@ -13207,16 +13191,7 @@ grpc_upb_proto_reflection_library(
+     deps = ["@grpc_proto//:rls_config_proto"],
+ )
+ 
+-WELL_KNOWN_PROTO_TARGETS = [
+-    "any",
+-    "duration",
+-    "empty",
+-    "struct",
+-    "timestamp",
+-    "wrappers",
+-]
+-
+-grpc_add_well_known_proto_upb_targets(targets = WELL_KNOWN_PROTO_TARGETS)
++grpc_add_well_known_proto_upb_targets()
+ 
+ grpc_cc_library(
+     name = "session_endpoint",
