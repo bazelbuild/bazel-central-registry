@@ -1,0 +1,116 @@
+# Copyright (c) 2024 Contributors to the Eclipse Foundation
+#
+# See the NOTICE file(s) distributed with this work for additional
+# information regarding copyright ownership.
+#
+# This program and the accompanying materials are made available under the
+# terms of the Apache Software License 2.0 which is available at
+# https://www.apache.org/licenses/LICENSE-2.0, or the MIT license
+# which is available at https://opensource.org/licenses/MIT.
+#
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+###############################################################################
+# Bazel now uses Bzlmod by default to manage external dependencies.
+# Please consider migrating your external dependencies from WORKSPACE to MODULE.bazel.
+#
+# For more details, please check https://github.com/bazelbuild/bazel/issues/18958
+###############################################################################
+module(
+    name = "iceoryx2",
+    version = "0.11.0",
+    bazel_compatibility = [">=7.5.0"],
+)
+
+bazel_dep(name = "bazel_features", version = "1.51.0")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+
+# NOTE: keep in sync with Iceoryx2GTest.cmake
+bazel_dep(name = "googletest", version = "1.16.0.bcr.2", dev_dependency = True)
+single_version_override(
+    module_name = "googletest",
+    version = "1.16.0.bcr.2",
+)
+
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.22")
+bazel_dep(name = "rules_foreign_cc", version = "0.17.0")
+
+# NOTE: keep in sync with Cargo.toml and Iceoryx2Flatbuffers.cmake
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+    name = "flatbuffers",
+    urls = ["https://github.com/google/flatbuffers/archive/refs/tags/v25.12.19.tar.gz"],
+    strip_prefix = "flatbuffers-25.12.19",
+    build_file = "//bazel/flatbuffers:flatbuffers.bzl",
+    integrity = "sha256-+BwxYrEEb+i4S5oNvdOD4k/bz4hYO5y2Ao+Q0E2QaWo=",
+)
+
+# Rust rules and toolchains share the patched rules_rust repository.
+bazel_dep(name = "rules_rs", version = "0.1.0")
+bazel_dep(name = "llvm", version = "0.8.18", dev_dependency = True)
+
+rules_rust = use_extension("@rules_rs//rs:rules_rust.bzl", "rules_rust")
+use_repo(rules_rust, "rules_rust")
+
+rust = use_extension("@rules_rs//rs/toolchains:module_extension.bzl", "toolchains")
+rust.toolchain(
+    edition = "2024",
+    version = "1.89.0",
+)
+use_repo(rust, "default_rust_toolchains")
+
+# Bindgen toolchain setup
+# rules_rs provides self-contained bindgen binaries, including libclang.
+# These toolchains are registered both when building iceoryx2 directly and
+# when using it as a dependency; consumers need no separate libclang setup.
+bindgen = use_extension("@rules_rs//rs:rules_rust_bindgen.bzl", "rules_rust_bindgen")
+use_repo(bindgen, "rules_rust_bindgen")
+
+register_toolchains(
+    "@default_rust_toolchains//...",
+    "@rules_rust_bindgen//:all",
+)
+
+register_toolchains(
+    "@llvm//toolchain:all",
+    dev_dependency = True,
+)
+
+crate = use_extension("@rules_rs//rs:extensions.bzl", "crate")
+crate.annotation(
+    crate = "cbindgen",
+    gen_binaries = ["cbindgen"],
+)
+crate.from_cargo(
+    name = "crate_index",
+    cargo_lock = "//:Cargo.lock",
+    cargo_toml = "//:Cargo.toml",
+    platform_triples = [
+        "aarch64-apple-darwin",
+        "aarch64-pc-windows-msvc",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-unknown-nto-qnx710",
+        "aarch64-unknown-nto-qnx800",
+        "x86_64-apple-darwin",
+        "x86_64-pc-nto-qnx710",
+        "x86_64-pc-nto-qnx800",
+        "x86_64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+    ],
+)
+use_repo(crate, "crate_index")
+
+# Compatibility with Bazel 7.5.
+single_version_override(
+    module_name = "rules_rs",
+    patch_strip = 1,
+    patches = ["//bazel:rules_rs_bazel7.patch"],
+)
+
+single_version_override(
+    module_name = "llvm",
+    patch_strip = 1,
+    patches = ["//bazel:llvm_bazel7.patch"],
+)
