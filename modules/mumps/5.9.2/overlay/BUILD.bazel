@@ -1,0 +1,114 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load(":fortran.bzl", "mumps_fortran_library")
+load(":headers.bzl", "renamed_header")
+load(":mumps_sources.bzl", "MUMPS_C_SRCS", "MUMPS_FORTRAN_DEPS", "MUMPS_FORTRAN_MODULES", "MUMPS_FORTRAN_SRCS")
+
+package(default_visibility = ["//visibility:private"])
+
+exports_files([
+    "LICENSE",
+    "PORD/README",
+    "doc/CeCILL-C_V1-en.txt",
+])
+
+_LINUX = ["@platforms//os:linux"] + select({
+    "@platforms//cpu:x86_64": [],
+    "@platforms//cpu:aarch64": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+renamed_header(
+    name = "mpi_header",
+    src = "libseq/mpi.h",
+    out = "include/mumps_mpi.h",
+)
+
+_HEADERS = glob([
+    "include/*.h",
+    "src/*.h",
+    "libseq/*.h",
+    "PORD/include/*.h",
+]) + [":mpi_header"]
+
+cc_library(
+    name = "private_headers",
+    hdrs = _HEADERS,
+    includes = [
+        "PORD/include",
+        "include",
+        "libseq",
+        "src",
+    ],
+)
+
+mumps_fortran_library(
+    name = "fortran",
+    srcs = MUMPS_FORTRAN_SRCS,
+    fopts = [
+        "-fPIC",
+        "-fallow-argument-mismatch",
+        "-Dpord",
+    ],
+    includes = _HEADERS,
+    module_deps = MUMPS_FORTRAN_DEPS,
+    modules = MUMPS_FORTRAN_MODULES,
+    target_compatible_with = _LINUX,
+    deps = ["@openblas"],
+)
+
+[
+    cc_library(
+        name = arithmetic + "mumps_c",
+        srcs = ["src/mumps_c.c"],
+        copts = ["-std=gnu99"],
+        linkstatic = True,
+        local_defines = [
+            "Add_",
+            "pord",
+            "MUMPS_ARITH=MUMPS_ARITH_" + arithmetic,
+        ],
+        implementation_deps = [
+            ":fortran",
+            ":private_headers",
+        ],
+        alwayslink = True,
+    )
+    for arithmetic in [
+        "s",
+        "d",
+    ]
+]
+
+cc_library(
+    name = "mumps",
+    srcs = MUMPS_C_SRCS,
+    hdrs = [
+        "include/dmumps_c.h",
+        "include/mumps_c_types.h",
+        "include/mumps_compat.h",
+        "include/mumps_int_def.h",
+        ":mpi_header",
+    ],
+    copts = ["-std=gnu99"],
+    includes = ["include"],
+    linkopts = ["-lpthread"],
+    linkstatic = True,
+    local_defines = [
+        "Add_",
+        "pord",
+    ],
+    target_compatible_with = _LINUX,
+    visibility = ["//visibility:public"],
+    implementation_deps = [
+        ":dmumps_c",
+        ":private_headers",
+        ":smumps_c",
+    ],
+    alwayslink = True,
+)
+
+alias(
+    name = "dmumps",
+    actual = ":mumps",
+    visibility = ["//visibility:public"],
+)
