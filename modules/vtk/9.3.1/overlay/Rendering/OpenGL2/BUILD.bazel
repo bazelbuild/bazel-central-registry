@@ -1,0 +1,176 @@
+# Copyright 2026 Open Source Robotics Foundation, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+load("//:vtk_defs.bzl", "LINUX_ONLY", "VTK_COPTS", "vtk_module_export_header", "vtk_object_factory")
+load("@cmake_configure_file//:cmake_configure_file.bzl", "cmake_configure_file")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+vtk_module_export_header(
+    name = "module_hdr",
+    autoinit_deps = [["RenderingUI", "Rendering/UI"]],
+    module_name = "RenderingOpenGL2",
+)
+
+vtk_object_factory(
+    name = "object_factory",
+    export_macro = "VTKRENDERINGOPENGL2_EXPORT",
+    module_name = "RenderingOpenGL2",
+    overrides = [["vtkGPUInfoList", "vtkDummyGPUInfoList"], ["vtkActor", "vtkOpenGLActor"], ["vtkCompositePolyDataMapperDelegator", "vtkOpenGLCompositePolyDataMapperDelegator"], ["vtkBillboardTextActor3D", "vtkOpenGLBillboardTextActor3D"], ["vtkCamera", "vtkOpenGLCamera"], ["vtkLabeledContourMapper", "vtkOpenGLLabeledContourMapper"], ["vtkHardwareSelector", "vtkOpenGLHardwareSelector"], ["vtkImageMapper", "vtkOpenGLImageMapper"], ["vtkImageSliceMapper", "vtkOpenGLImageSliceMapper"], ["vtkGlyph3DMapper", "vtkOpenGLGlyph3DMapper"], ["vtkHyperTreeGridMapper", "vtkOpenGLHyperTreeGridMapper"], ["vtkLight", "vtkOpenGLLight"], ["vtkPointGaussianMapper", "vtkOpenGLPointGaussianMapper"], ["vtkPolyDataMapper", "vtkOpenGLPolyDataMapper"], ["vtkPolyDataMapper2D", "vtkOpenGLPolyDataMapper2D"], ["vtkProperty", "vtkOpenGLProperty"], ["vtkShaderProperty", "vtkOpenGLShaderProperty"], ["vtkUniforms", "vtkOpenGLUniforms"], ["vtkRenderer", "vtkOpenGLRenderer"], ["vtkRenderTimerLog", "vtkOpenGLRenderTimerLog"], ["vtkSkybox", "vtkOpenGLSkybox"], ["vtkTextActor", "vtkOpenGLTextActor"], ["vtkTextActor3D", "vtkOpenGLTextActor3D"], ["vtkTextMapper", "vtkOpenGLTextMapper"], ["vtkTexture", "vtkOpenGLTexture"], ["vtkRenderWindow", "vtkXOpenGLRenderWindow"]],
+)
+
+cmake_configure_file(
+    name = "opengl_error_h",
+    src = "vtkOpenGLError.h.in",
+    out = "vtkOpenGLError.h",
+    defines = ["VTK_REPORT_OPENGL_ERRORS=1"],
+    undefines = ["VTK_REPORT_OPENGL_ERRORS_IN_RELEASE_BUILDS"],
+)
+
+cmake_configure_file(
+    name = "rendering_opengl_configure_h",
+    src = "vtkRenderingOpenGLConfigure.h.in",
+    out = "vtkRenderingOpenGLConfigure.h",
+    defines = ["VTK_USE_X=1"],
+    undefines = [
+        "VTK_USE_COCOA",
+        "VTK_OPENGL_HAS_OSMESA",
+        "VTK_OPENGL_HAS_EGL",
+        "VTK_DEFAULT_RENDER_WINDOW_OFFSCREEN",
+        "VTK_OPENGL_ENABLE_STREAM_ANNOTATIONS",
+        "VTK_USE_DIRECTX",
+        "VTK_USE_CORE_GRAPHICS",
+        "VTK_USE_NVCONTROL",
+    ],
+)
+
+_OGL_SHADERS = [
+    "vtkDepthOfFieldPassFS",
+    "vtkDepthPeelingPassFinalFS",
+    "vtkDepthPeelingPassIntermediateFS",
+    "vtkEDLBilateralFilterFS",
+    "vtkEDLComposeFS",
+    "vtkEDLShadeFS",
+    "vtkFXAAFilterFS",
+    "vtkFluidMapperDepthFilterBiGaussFS",
+    "vtkFluidMapperDepthFilterNarrowRangeFS",
+    "vtkFluidMapperSurfaceNormalFS",
+    "vtkFluidMapperThicknessAndVolumeColorFilterFS",
+    "vtkFluidMapperFS",
+    "vtkFluidMapperFinalFS",
+    "vtkFluidMapperGS",
+    "vtkFluidMapperVS",
+    "vtkGaussianBlurPassFS",
+    "vtkGaussianBlurPassVS",
+    "vtkGlyph3DVS",
+    "vtkOrderIndependentTranslucentPassFinalFS",
+    "vtkOutlineGlowBlurPassFS",
+    "vtkOutlineGlowUpscalePassFS",
+    "vtkPBRFunctions",
+    "vtkPointFillPassFS",
+    "vtkPointGaussianVS",
+    "vtkPointGaussianGS",
+    "vtkPolyData2DFS",
+    "vtkPolyData2DVS",
+    "vtkPolyDataFS",
+    "vtkPolyDataVS",
+    "vtkPolyDataEdgesGS",
+    "vtkPolyDataWideLineGS",
+    "vtkSSAAPassFS",
+    "vtkSimpleMotionBlurPassFS",
+    "vtkSobelGradientMagnitudePass1FS",
+    "vtkSobelGradientMagnitudePass2FS",
+    "vtkSphereMapperGS",
+    "vtkStickMapperGS",
+    "vtkTextureObjectFS",
+    "vtkTextureObjectVS"
+]
+
+genrule(
+    name = "encode_opengl2_shaders",
+    srcs = ["glsl/%s.glsl" % s for s in _OGL_SHADERS] + ["textures/BlueNoiseTexture64x64.jpg"],
+    outs = ["vtkOpenGL2ShadersAll.cxx", "BlueNoiseTexture64x64.h"] + ["%s.h" % s for s in _OGL_SHADERS],
+    cmd = "$(execpath //Rendering:encode_resource) --out-cxx $(location vtkOpenGL2ShadersAll.cxx) --out-dir $$(dirname $(location vtkOpenGL2ShadersAll.cxx)) --public-export vtkTextureObjectVS:vtkRenderingOpenGL2Module.h:VTKRENDERINGOPENGL2_EXPORT " + " ".join(["--shader $(location glsl/%s.glsl)" % s for s in _OGL_SHADERS]) + " --binary $(location textures/BlueNoiseTexture64x64.jpg)",
+    tools = ["//Rendering:encode_resource"],
+)
+
+cc_library(
+    name = "RenderingOpenGL2",
+    visibility = ["//visibility:public"],
+    srcs = glob(
+        ["*.cxx"],
+        exclude = [
+            "vtkEGLRenderWindow.cxx",
+            "vtkOSOpenGLRenderWindow.cxx",
+            "vtkOpenGLES30PolyDataMapper.cxx",
+            "vtkOpenGLES30PolyDataMapper2D.cxx",
+            "vtkProbeOpenGLVersion.cxx",
+            "vtkSDL2OpenGLRenderWindow.cxx",
+            "vtkTestOpenGLVersion.cxx",
+            "vtkWin32OpenGLDXRenderWindow.cxx",
+            "vtkWin32OpenGLRenderWindow.cxx",
+        ],
+    ) + [
+        "vtkOpenGL2ShadersAll.cxx",
+        ":vtkRenderingOpenGL2ObjectFactory.cxx",
+    ],
+    hdrs = glob(
+        ["*.h"],
+        exclude = [
+            "vtkCocoaGLView.h",
+            "vtkCocoaRenderWindow.h",
+            "vtkEGLRenderWindow.h",
+            "vtkIOSRenderWindow.h",
+            "vtkOSOpenGLRenderWindow.h",
+            "vtkOpenGLES30PolyDataMapper.h",
+            "vtkOpenGLES30PolyDataMapper2D.h",
+            "vtkSDL2OpenGLRenderWindow.h",
+            "vtkTestOpenGLVersion.h",
+            "vtkWin32OpenGLDXRenderWindow.h",
+            "vtkWin32OpenGLRenderWindow.h",
+        ],
+    ) + [
+        "vtkRenderingOpenGL2ObjectFactory.h",
+        "vtkOpenGLError.h",
+        "vtkRenderingOpenGLConfigure.h",
+        "BlueNoiseTexture64x64.h",
+    ] + ["%s.h" % s for s in _OGL_SHADERS],
+    copts = VTK_COPTS,
+    includes = ["."],
+    local_defines = ["VTK_HAVE_XCURSOR=0"],
+    target_compatible_with = LINUX_ONLY,
+    deps = [
+        ":module_hdr",
+        "//Common/Color:CommonColor",
+        "//Common/Core:CommonCore",
+        "//Common/DataModel:CommonDataModel",
+        "//Common/ExecutionModel:CommonExecutionModel",
+        "//Common/Math:CommonMath",
+        "//Common/System:CommonSystem",
+        "//Common/Transforms:CommonTransforms",
+        "//Filters/Core:FiltersCore",
+        "//Filters/General:FiltersGeneral",
+        "//IO/Image:IOImage",
+        "//Imaging/Core:ImagingCore",
+        "//Imaging/Math:ImagingMath",
+        "//Rendering/Core:RenderingCore",
+        "//Rendering/FreeType:RenderingFreeType",
+        "//Rendering/HyperTreeGrid:RenderingHyperTreeGrid",
+        "//Rendering/UI:RenderingUI",
+        "//ThirdParty/glew:glew",
+        "//ThirdParty/opengl:opengl",
+        "//Utilities/KWSys:vtksys",
+        "@libx11",
+    ],
+    alwayslink = True,
+)
