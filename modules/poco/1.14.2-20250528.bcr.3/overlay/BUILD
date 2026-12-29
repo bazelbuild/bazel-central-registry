@@ -1,23 +1,35 @@
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_license//rules:license.bzl", "license")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
-    default_applicable_licenses = [":license"],
-    default_visibility = ["//visibility:public"],
+    default_package_metadata = [":package_metadata"],
 )
 
 exports_files(["LICENSE"])
 
 license(
     name = "license",
-    package_name = "poco",
-    license_kinds = ["@rules_license//licenses/spdx:BSL-1.0"],
-    license_text = "LICENSE",
-    package_url = "https://github.com/pocoproject/poco",
+    kind = "@package_metadata//licenses/spdx:BSL-1.0",
+    text = "LICENSE",
+    visibility = ["//visibility:public"],
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = purl.bazel(
+        module_name(),
+        module_version(),
+    ),
+    visibility = ["//visibility:public"],
 )
 
 cc_library(
     name = "PocoFoundation",
+    visibility = ["//visibility:public"],
     srcs = glob(
         [
             "Foundation/src/*.cpp",
@@ -103,5 +115,12 @@ cc_library(
         "Foundation/include",
         "Net/include",
     ],
+    visibility = ["//visibility:public"],
+    deps = [":PocoFoundation"],
+)
+
+cc_test(
+    name = "date_time_test",
+    srcs = ["Foundation/samples/DateTime/src/DateTime.cpp"],
     deps = [":PocoFoundation"],
 )
