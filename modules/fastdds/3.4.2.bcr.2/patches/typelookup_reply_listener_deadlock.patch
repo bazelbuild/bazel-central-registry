@@ -1,22 +1,51 @@
+Backport of the TypeLookupReplyListener deadlock fix from upstream
+eProsima/Fast-DDS commit 3b4966787c (merged in v3.6.3): pop the reply from
+replies_queue_ and release replies_processor_cv_mutex_ before processing.
+
 --- a/src/cpp/fastdds/builtin/type_lookup_service/TypeLookupReplyListener.cpp
 +++ b/src/cpp/fastdds/builtin/type_lookup_service/TypeLookupReplyListener.cpp
-@@ -99,7 +99,18 @@
+@@ -86,21 +86,32 @@
  
-         if (!replies_queue_.empty())
+ void TypeLookupReplyListener::process_reply()
+ {
+-    std::unique_lock<std::mutex> guard(replies_processor_cv_mutex_);
+-
+-    while (processing_)
++    while (true)
+     {
+-        // Wait until either processing is done or there are replies in the queue
+-        replies_processor_cv_.wait(guard,
+-                [&]()
+-                {
+-                    return !processing_ || !replies_queue_.empty();
+-                });
+-
+-        if (!replies_queue_.empty())
++        ReplyWithServerGUID reply_with_server;
          {
 -            TypeLookup_Reply& reply = replies_queue_.front().reply;
-+            // Take the reply out of the queue and process it without holding
-+            // replies_processor_cv_mutex_. Processing may send new requests,
-+            // which takes the writer's mutexes; meanwhile a reception thread
-+            // holding the reader's mutex can be blocked in
-+            // on_new_cache_change_added() waiting for this mutex, and the
-+            // writer's (intraprocess) delivery may be waiting for that
-+            // reader's mutex, which deadlocks the three threads.
-+            ReplyWithServerGUID reply_with_server = std::move(replies_queue_.front());
-+            replies_queue_.pop();
-+            guard.unlock();
++            std::unique_lock<std::mutex> guard(replies_processor_cv_mutex_);
 +
-+            TypeLookup_Reply& reply = reply_with_server.reply;
++            // Wait until either processing is done or there are replies in the queue
++            replies_processor_cv_.wait(guard,
++                    [&]()
++                    {
++                        return !processing_ || !replies_queue_.empty();
++                    });
++
++            if (!processing_)
++            {
++                return;
++            }
++
++            // Take the reply out of the queue, as it is processed with the mutex released
++            reply_with_server = std::move(replies_queue_.front());
++            replies_queue_.pop();
++        }
++
++        // Processing sends new requests, which takes the writer mutex, which is also taken in a reply
++        TypeLookup_Reply& reply = reply_with_server.reply;
++        {
  
              // Check if the received reply SampleIdentity corresponds to an outstanding request
              auto& request_id {reply.header().relatedRequestId()};
@@ -29,14 +58,12 @@
                                  reply.return_value().getTypeDependencies().result());
                          }
                          else
-@@ -146,8 +157,8 @@
+@@ -146,8 +157,6 @@
                          break;
                  }
              }
 -            // Remove the requests from the queue
 -            replies_queue_.pop();
-+
-+            guard.lock();
          }
      }
  }
