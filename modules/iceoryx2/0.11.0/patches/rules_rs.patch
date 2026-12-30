@@ -1,0 +1,188 @@
+Backport of https://github.com/eclipse-iceoryx/iceoryx2/pull/2413
+
+diff --git a/MODULE.bazel b/MODULE.bazel
+index 64306184a..82182538c 100644
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -47,13 +47,13 @@ http_archive(
+     integrity = "sha256-+BwxYrEEb+i4S5oNvdOD4k/bz4hYO5y2Ao+Q0E2QaWo=",
+ )
+ 
+-# Rust rules and toolchains share the patched rules_rust repository.
+-bazel_dep(name = "rules_rs", version = "0.1.0")
++bazel_dep(name = "rules_rs", version = "0.2.1")
+ bazel_dep(name = "llvm", version = "0.8.18", dev_dependency = True)
+ 
+ rules_rust = use_extension("@rules_rs//rs:rules_rust.bzl", "rules_rust")
+ use_repo(rules_rust, "rules_rust")
+ 
++# rules_rs registers Rust and bindgen. The root module can override these Rust defaults.
+ rust = use_extension("@rules_rs//rs/toolchains:module_extension.bzl", "toolchains")
+ rust.toolchain(
+     edition = "2024",
+@@ -61,18 +61,6 @@ rust.toolchain(
+ )
+ use_repo(rust, "default_rust_toolchains")
+ 
+-# Bindgen toolchain setup
+-# rules_rs provides self-contained bindgen binaries, including libclang.
+-# These toolchains are registered both when building iceoryx2 directly and
+-# when using it as a dependency; consumers need no separate libclang setup.
+-bindgen = use_extension("@rules_rs//rs:rules_rust_bindgen.bzl", "rules_rust_bindgen")
+-use_repo(bindgen, "rules_rust_bindgen")
+-
+-register_toolchains(
+-    "@default_rust_toolchains//...",
+-    "@rules_rust_bindgen//:all",
+-)
+-
+ register_toolchains(
+     "@llvm//toolchain:all",
+     dev_dependency = True,
+diff --git a/MODULE.bazel.lock b/MODULE.bazel.lock
+index 07cc02fa1..f08d0874a 100644
+--- a/MODULE.bazel.lock
++++ b/MODULE.bazel.lock
+@@ -210,8 +210,8 @@
+     "https://bcr.bazel.build/modules/rules_python/1.8.0/MODULE.bazel": "c151c025dbcc93d8f62ab68ecc313c9176a868a0e6386981bf2a12aec77cbe7b",
+     "https://bcr.bazel.build/modules/rules_python/1.9.0/MODULE.bazel": "afc3a05f29f09f2d3ee95ad99a145250dab41a2b2d8d6f82cc91936b3213282c",
+     "https://bcr.bazel.build/modules/rules_python/1.9.0/source.json": "3921ea0b65298d51aead5b9e4a82203d7be9b5918619b58b53f1c259f4e63169",
+-    "https://bcr.bazel.build/modules/rules_rs/0.1.0/MODULE.bazel": "08c089c1aa0d823a6fa3e7718d75b8acc0e9fe1a726aead8aa1a758ddc0a3cde",
+-    "https://bcr.bazel.build/modules/rules_rs/0.1.0/source.json": "99a9f525f819785cca14ae51319493b24b56db2377848c42f8e5fd59cfec8856",
++    "https://bcr.bazel.build/modules/rules_rs/0.2.1/MODULE.bazel": "e7cedf9f79d822b1d5b48cdd4d0f45c120797eedee145131eb566f7f5c7e7e39",
++    "https://bcr.bazel.build/modules/rules_rs/0.2.1/source.json": "225dc89815f3cd9cbb29a5bb2342c288d3462018b59ad3aa70c4c02b974677ee",
+     "https://bcr.bazel.build/modules/rules_shell/0.2.0/MODULE.bazel": "fda8a652ab3c7d8fee214de05e7a9916d8b28082234e8d2c0094505c5268ed3c",
+     "https://bcr.bazel.build/modules/rules_shell/0.3.0/MODULE.bazel": "de4402cd12f4cc8fda2354fce179fdb068c0b9ca1ec2d2b17b3e21b24c1a937b",
+     "https://bcr.bazel.build/modules/rules_shell/0.4.1/MODULE.bazel": "00e501db01bbf4e3e1dd1595959092c2fadf2087b2852d3f553b5370f5633592",
+diff --git a/bazel/cbindgen/cbindgen.bzl b/bazel/cbindgen/cbindgen.bzl
+index fc144ce5e..316385ee6 100644
+--- a/bazel/cbindgen/cbindgen.bzl
++++ b/bazel/cbindgen/cbindgen.bzl
+@@ -18,20 +18,18 @@ load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+ load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+ 
+ def _cbindgen_impl(ctx):
++    cargo_toolchain = ctx.toolchains["@rules_rust//cargo:toolchain_type"]
+     rust_toolchain = ctx.toolchains["@rules_rust//rust:toolchain_type"]
+ 
+     inputs = depset(
+         direct = ctx.files.srcs,
+-        transitive = [rust_toolchain.all_files],
++        transitive = [cargo_toolchain.all_files, rust_toolchain.all_files],
+     )
+ 
+     # Extract directory from manifest file
+     manifest_path = ctx.file.manifest_dir.path
+     manifest_dir = "/".join(manifest_path.split("/")[:-1])
+ 
+-    # Get cargo bin directory for PATH
+-    cargo_bin_dir = "/".join(rust_toolchain.cargo.path.split("/")[:-1])
+-
+     args = [
+         manifest_dir,
+         "--quiet",
+@@ -47,8 +45,9 @@ def _cbindgen_impl(ctx):
+         inputs = inputs,
+         outputs = [ctx.outputs.header],
+         env = {
+-            "PATH": cargo_bin_dir,
+-            "CARGO_HOME": ctx.genfiles_dir.path + "/.cargo"
++            "CARGO": cargo_toolchain.cargo.path,
++            "CARGO_HOME": ctx.genfiles_dir.path + "/.cargo",
++            "RUSTC": rust_toolchain.rustc.path,
+         },
+     )
+ 
+@@ -90,5 +89,8 @@ rust_cbindgen_headers = rule(
+             doc = "Output path for the generated header file."
+         ),
+     },
+-    toolchains = ["@rules_rust//rust:toolchain_type"],
++    toolchains = [
++        "@rules_rust//cargo:toolchain_type",
++        "@rules_rust//rust:toolchain_type",
++    ],
+ )
+diff --git a/bazel/rules_rs_bazel7.patch b/bazel/rules_rs_bazel7.patch
+index 8f106f4cf..db027bd21 100644
+--- a/bazel/rules_rs_bazel7.patch
++++ b/bazel/rules_rs_bazel7.patch
+@@ -3,7 +3,7 @@ index fdb8e53..d002e1e 100644
+ --- a/MODULE.bazel
+ +++ b/MODULE.bazel
+ @@ -3 +3 @@ module(
+--    bazel_compatibility = [">=8.5.0"],
++-    bazel_compatibility = [">=8.7.0"],
+ +    bazel_compatibility = [">=7.5.0"],
+ diff --git a/rs/extensions.bzl b/rs/extensions.bzl
+ index 97e2108..cf81f72 100644
+@@ -495,8 +495,8 @@ index d355397..801f171 100644
+      if len(strip_values) > 1:
+          fail("Found conflicting strip values in rules_rust.patch tags")
+ @@ -35,7 +36,7 @@ def _rules_rust_impl(mctx):
+-         strip_prefix = "rules_rust-fb6108715c7e1ab6b0c78b37aef2388e5aeb7cc3",
+-         url = "https://github.com/hermeticbuild/rules_rust/releases/download/source-fb6108715c7e1ab6b0c78b37aef2388e5aeb7cc3/rules_rust-fb6108715c7e1ab6b0c78b37aef2388e5aeb7cc3.tar.gz",
++         strip_prefix = "rules_rust-2ab43f0bbaa406ffb1a0dd64ae2ecb8f7734f733",
++         url = "https://github.com/hermeticbuild/rules_rust/releases/download/source-2ab43f0bbaa406ffb1a0dd64ae2ecb8f7734f733/rules_rust-2ab43f0bbaa406ffb1a0dd64ae2ecb8f7734f733.tar.gz",
+          patches = patches,
+ -        patch_strip = strip,
+ +        patch_args = ["-p%d" % strip],
+diff --git a/examples/bazel/MODULE.bazel b/examples/bazel/MODULE.bazel
+index a8f28e82f..d6f71147e 100644
+--- a/examples/bazel/MODULE.bazel
++++ b/examples/bazel/MODULE.bazel
+@@ -20,7 +20,7 @@ module(
+ # Bazel Dependencies
+ # ==============================================================================
+ 
+-bazel_dep(name = "rules_rs", version = "0.1.0")
++bazel_dep(name = "rules_rs", version = "0.2.1")
+ bazel_dep(name = "rules_cc", version = "0.2.22")
+ bazel_dep(name = "llvm", version = "0.8.18")
+ bazel_dep(name = "iceoryx2")
+@@ -53,28 +53,5 @@ single_version_override(
+ # LLVM Toolchain Setup
+ # ==============================================================================
+ 
+-# rules_rs uses the LLVM toolchain registered below for C/C++ builds.
+-# iceoryx2 supplies self-contained bindgen toolchains, so no separate
+-# clang or libclang setup is needed here.
+-
+-# ==============================================================================
+-# Rust Toolchain Setup
+-# ==============================================================================
+-
+-rust = use_extension("@rules_rs//rs/toolchains:module_extension.bzl", "toolchains")
+-rust.toolchain(
+-    edition = "2024",
+-    version = "1.89.0",
+-)
+-use_repo(rust, "default_rust_toolchains")
+-
+-# ==============================================================================
+-# Toolchain Registration
+-# ==============================================================================
+-
+-# Register Rust and LLVM toolchains for this root module.
+-# iceoryx2 registers its bindgen toolchains as a dependency.
+-register_toolchains(
+-    "@default_rust_toolchains//...",
+-    "@llvm//toolchain:all",
+-)
++# rules_rs registers Rust and bindgen. This example opts into LLVM for C/C++.
++register_toolchains("@llvm//toolchain:all")
+diff --git a/examples/bazel/MODULE.bazel.lock b/examples/bazel/MODULE.bazel.lock
+index ca4910edb..25a497be3 100644
+--- a/examples/bazel/MODULE.bazel.lock
++++ b/examples/bazel/MODULE.bazel.lock
+@@ -217,8 +217,8 @@
+     "https://bcr.bazel.build/modules/rules_python/1.8.0/MODULE.bazel": "c151c025dbcc93d8f62ab68ecc313c9176a868a0e6386981bf2a12aec77cbe7b",
+     "https://bcr.bazel.build/modules/rules_python/1.9.0/MODULE.bazel": "afc3a05f29f09f2d3ee95ad99a145250dab41a2b2d8d6f82cc91936b3213282c",
+     "https://bcr.bazel.build/modules/rules_python/1.9.0/source.json": "3921ea0b65298d51aead5b9e4a82203d7be9b5918619b58b53f1c259f4e63169",
+-    "https://bcr.bazel.build/modules/rules_rs/0.1.0/MODULE.bazel": "08c089c1aa0d823a6fa3e7718d75b8acc0e9fe1a726aead8aa1a758ddc0a3cde",
+-    "https://bcr.bazel.build/modules/rules_rs/0.1.0/source.json": "99a9f525f819785cca14ae51319493b24b56db2377848c42f8e5fd59cfec8856",
++    "https://bcr.bazel.build/modules/rules_rs/0.2.1/MODULE.bazel": "e7cedf9f79d822b1d5b48cdd4d0f45c120797eedee145131eb566f7f5c7e7e39",
++    "https://bcr.bazel.build/modules/rules_rs/0.2.1/source.json": "225dc89815f3cd9cbb29a5bb2342c288d3462018b59ad3aa70c4c02b974677ee",
+     "https://bcr.bazel.build/modules/rules_shell/0.2.0/MODULE.bazel": "fda8a652ab3c7d8fee214de05e7a9916d8b28082234e8d2c0094505c5268ed3c",
+     "https://bcr.bazel.build/modules/rules_shell/0.3.0/MODULE.bazel": "de4402cd12f4cc8fda2354fce179fdb068c0b9ca1ec2d2b17b3e21b24c1a937b",
+     "https://bcr.bazel.build/modules/rules_shell/0.4.1/MODULE.bazel": "00e501db01bbf4e3e1dd1595959092c2fadf2087b2852d3f553b5370f5633592",
