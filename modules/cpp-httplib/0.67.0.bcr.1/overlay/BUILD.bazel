@@ -1,0 +1,64 @@
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+bool_flag(
+    name = "openssl",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "zlib",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "openssl_enabled",
+    flag_values = {":openssl": "true"},
+)
+
+config_setting(
+    name = "zlib_enabled",
+    flag_values = {":zlib": "true"},
+)
+
+cc_library(
+    name = "httplib",
+    hdrs = ["httplib.h"],
+    # Consumers see these, so the header compiles the same way for every includer.
+    defines = select({
+        ":openssl_enabled": ["CPPHTTPLIB_OPENSSL_SUPPORT"],
+        "//conditions:default": [],
+    }) + select({
+        ":zlib_enabled": ["CPPHTTPLIB_ZLIB_SUPPORT"],
+        "//conditions:default": [],
+    }),
+    features = [
+        "parse_headers",
+    ],
+    includes = ["."],
+    # On macOS, the header loads system root certificates through the Keychain.
+    linkopts = select({
+        "@platforms//os:macos": [
+            "-framework CFNetwork",
+            "-framework CoreFoundation",
+            "-framework Security",
+        ],
+        "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
+    deps = select({
+        ":openssl_enabled": ["@boringssl//:ssl"],
+        "//conditions:default": [],
+    }) + select({
+        ":zlib_enabled": ["@zlib"],
+        "//conditions:default": [],
+    }),
+)
+
+alias(
+    name = "cpp-httplib",
+    actual = ":httplib",
+    visibility = ["//visibility:public"],
+)
