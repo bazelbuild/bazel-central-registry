@@ -1,0 +1,218 @@
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+package(default_visibility = ["//visibility:private"])
+
+# "internal" is upstream's default: its own AES-CM and HMAC-SHA1. AES-192 and AES-GCM need
+# "openssl" (upstream's ENABLE_OPENSSL).
+string_flag(
+    name = "crypto",
+    build_setting_default = "internal",
+    values = [
+        "internal",
+        "openssl",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "crypto_openssl",
+    flag_values = {":crypto": "openssl"},
+)
+
+PUBLIC_HEADERS = {
+    "auth.h": "crypto/include/auth.h",
+    "cipher.h": "crypto/include/cipher.h",
+    "crypto_types.h": "crypto/include/crypto_types.h",
+    "srtp.h": "include/srtp.h",
+}
+
+# The upstream install layout, <srtp2/srtp.h>. The headers include each other by basename, so
+# they have to be in one directory. This also keeps crypto/include off the include path of
+# dependents: its err.h would shadow the system's <err.h>.
+[
+    copy_file(
+        name = "public_" + header,
+        src = src,
+        out = "public/srtp2/" + header,
+    )
+    for header, src in PUBLIC_HEADERS.items()
+]
+
+cc_library(
+    name = "private_headers",
+    hdrs = ["bazel/config.h"],
+    defines = ["HAVE_CONFIG_H"] + select({
+        ":crypto_openssl": [
+            "GCM",
+            "OPENSSL",
+        ],
+        "//conditions:default": [],
+    }) + select({
+        "@platforms//os:windows": ["_CRT_SECURE_NO_WARNINGS"],
+        "//conditions:default": [],
+    }),
+    includes = [
+        "bazel",
+        "crypto/include",
+        "include",
+    ],
+    # They only compile after config.h.
+    textual_hdrs = glob([
+        "crypto/include/*.h",
+        "include/*.h",
+    ]),
+)
+
+cc_library(
+    name = "srtp2",
+    srcs = [
+        "crypto/cipher/cipher.c",
+        "crypto/cipher/cipher_test_cases.c",
+        "crypto/cipher/cipher_test_cases.h",
+        "crypto/cipher/null_cipher.c",
+        "crypto/hash/auth.c",
+        "crypto/hash/auth_test_cases.c",
+        "crypto/hash/auth_test_cases.h",
+        "crypto/hash/null_auth.c",
+        "crypto/kernel/alloc.c",
+        "crypto/kernel/crypto_kernel.c",
+        "crypto/kernel/err.c",
+        "crypto/kernel/key.c",
+        "crypto/math/datatypes.c",
+        "crypto/replay/rdb.c",
+        "crypto/replay/rdbx.c",
+        "srtp/srtp.c",
+    ] + select({
+        ":crypto_openssl": [
+            "crypto/cipher/aes_gcm_ossl.c",
+            "crypto/cipher/aes_icm_ossl.c",
+            "crypto/hash/hmac_ossl.c",
+        ],
+        "//conditions:default": [
+            "crypto/cipher/aes.c",
+            "crypto/cipher/aes_icm.c",
+            "crypto/hash/hmac.c",
+            "crypto/hash/sha1.c",
+        ],
+    }),
+    hdrs = ["public/srtp2/" + header for header in PUBLIC_HEADERS],
+    implementation_deps = [":private_headers"] + select({
+        ":crypto_openssl": ["@openssl//:crypto"],
+        "//conditions:default": [],
+    }),
+    includes = ["public"],
+    linkopts = select({
+        "@platforms//os:windows": ["-DEFAULTLIB:ws2_32.lib"],
+        "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "libsrtp",
+    actual = ":srtp2",
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "test_util",
+    testonly = True,
+    srcs = [
+        "test/getopt_s.c",
+        "test/ut_sim.c",
+        "test/util.c",
+    ],
+    hdrs = [
+        "test/getopt_s.h",
+        "test/ut_sim.h",
+        "test/util.h",
+    ],
+    includes = ["test"],
+    textual_hdrs = [
+        # Defines main().
+        "test/cutest.h",
+        # test_srtp.c includes it to test static functions.
+        "srtp/srtp.c",
+    ],
+    deps = [
+        ":private_headers",
+        ":srtp2",
+    ] + select({
+        # For srtp.c.
+        ":crypto_openssl": ["@openssl//:crypto"],
+        "//conditions:default": [],
+    }),
+)
+
+# Upstream's CTest tests, without the rtpw ones: they need network ports.
+[
+    cc_test(
+        name = src.rpartition("/")[2].removesuffix(".c"),
+        size = "small",
+        srcs = [src],
+        args = args,
+        linkstatic = True,
+        deps = [
+            ":private_headers",
+            ":srtp2",
+            ":test_util",
+        ],
+    )
+    for src, args in {
+        "crypto/test/cipher_driver.c": ["-v"],
+        "crypto/test/datatypes_driver.c": ["-v"],
+        "crypto/test/kernel_driver.c": ["-v"],
+        "test/rdbx_driver.c": ["-v"],
+        "test/replay_driver.c": ["-v"],
+        "test/roc_driver.c": ["-v"],
+        "test/srtp_driver.c": ["-v"],
+        "test/test_srtp.c": [],
+    }.items()
+]
+
+[
+    cc_test(
+        name = name,
+        size = "small",
+        srcs = ["crypto/test/%s.c" % driver],
+        args = args,
+        linkstatic = True,
+        target_compatible_with = select({
+            ":crypto_openssl": ["@platforms//:incompatible"],
+            "//conditions:default": [],
+        }),
+        deps = [
+            ":private_headers",
+            ":srtp2",
+            ":test_util",
+        ],
+    )
+    for name, driver, args in [
+        (
+            "aes_calc_128",
+            "aes_calc",
+            [
+                "000102030405060708090a0b0c0d0e0f",
+                "00112233445566778899aabbccddeeff",
+                "69c4e0d86a7b0430d8cdb78070b4c55a",
+            ],
+        ),
+        (
+            "aes_calc_256",
+            "aes_calc",
+            [
+                "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+                "00112233445566778899aabbccddeeff",
+                "8ea2b7ca516745bfeafc49904b496089",
+            ],
+        ),
+        (
+            "sha1_driver",
+            "sha1_driver",
+            ["-v"],
+        ),
+    ]
+]
