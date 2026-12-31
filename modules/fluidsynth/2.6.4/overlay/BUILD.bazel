@@ -1,0 +1,154 @@
+load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+package(default_package_metadata = [":package_metadata"])
+
+exports_files(
+    ["LICENSE"],
+    visibility = ["//visibility:public"],
+)
+
+license(
+    name = "license",
+    expression = "LGPL-2.1-or-later",
+    text = "LICENSE",
+    visibility = ["//visibility:public"],
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = purl.bazel(
+        module_name(),
+        module_version(),
+    ),
+    visibility = ["//visibility:public"],
+)
+
+_VERSION = module_version()
+
+_MAJOR, _MINOR, _MICRO = _VERSION.split(".", 2)
+
+expand_template(
+    name = "public_header",
+    out = "include/fluidsynth.h",
+    substitutions = {"#cmakedefine01 BUILD_SHARED_LIBS": "#define BUILD_SHARED_LIBS 0"},
+    template = "include/fluidsynth.cmake",
+)
+
+expand_template(
+    name = "version_header",
+    out = "include/fluidsynth/version.h",
+    substitutions = {
+        "@FLUIDSYNTH_VERSION@": _VERSION,
+        "@FLUIDSYNTH_VERSION_MAJOR@": _MAJOR,
+        "@FLUIDSYNTH_VERSION_MINOR@": _MINOR,
+        "@FLUIDSYNTH_VERSION_MICRO@": _MICRO,
+    },
+    template = "include/fluidsynth/version.h.in",
+)
+
+# Sources from upstream src/CMakeLists.txt (libfluidsynth_SOURCES), with the
+# C++ OS abstraction, filesystem and native DLS. See README.md in the registry.
+cc_library(
+    name = "fluidsynth",
+    srcs = [
+        "config.h",
+        "src/bindings/fluid_cmd.c",
+        "src/bindings/fluid_filerenderer.c",
+        "src/bindings/fluid_ladspa.c",
+        "src/drivers/fluid_adriver.c",
+        "src/drivers/fluid_audio_convert.cpp",
+        "src/drivers/fluid_mdriver.c",
+        "src/gentables/fluid_cb2amp.cpp",
+        "src/gentables/fluid_concave.cpp",
+        "src/gentables/fluid_convex.cpp",
+        "src/gentables/fluid_ct2hz.cpp",
+        "src/gentables/fluid_interp_coeff.cpp",
+        "src/gentables/fluid_interp_coeff_linear.cpp",
+        "src/gentables/fluid_pan.cpp",
+        "src/midi/fluid_midi.c",
+        "src/midi/fluid_midi_router.c",
+        "src/midi/fluid_seq.c",
+        "src/midi/fluid_seq_queue.cpp",
+        "src/midi/fluid_seqbind.c",
+        "src/midi/fluid_seqbind_notes.cpp",
+        "src/rvoice/fluid_adsr_env.c",
+        "src/rvoice/fluid_chorus.c",
+        "src/rvoice/fluid_iir_filter.c",
+        "src/rvoice/fluid_iir_filter_impl.cpp",
+        "src/rvoice/fluid_lfo.c",
+        "src/rvoice/fluid_rev.cpp",
+        "src/rvoice/fluid_rev_dattorro.cpp",
+        "src/rvoice/fluid_rev_fdn.cpp",
+        "src/rvoice/fluid_rev_freeverb.cpp",
+        "src/rvoice/fluid_rev_lexverb.cpp",
+        "src/rvoice/fluid_rvoice.c",
+        "src/rvoice/fluid_rvoice_dsp.cpp",
+        "src/rvoice/fluid_rvoice_event.c",
+        "src/rvoice/fluid_rvoice_mixer.cpp",
+        "src/sfloader/fluid_defsfont.c",
+        "src/sfloader/fluid_dls.cpp",
+        "src/sfloader/fluid_samplecache.c",
+        "src/sfloader/fluid_sffile.c",
+        "src/sfloader/fluid_sfont.c",
+        "src/synth/fluid_chan.c",
+        "src/synth/fluid_event.c",
+        "src/synth/fluid_gen.c",
+        "src/synth/fluid_mod.c",
+        "src/synth/fluid_synth.c",
+        "src/synth/fluid_synth_monopoly.c",
+        "src/synth/fluid_synth_write_int.cpp",
+        "src/synth/fluid_tuning.c",
+        "src/synth/fluid_voice.c",
+        "src/utils/fluid_conv.c",
+        "src/utils/fluid_file.cpp",
+        "src/utils/fluid_hash.c",
+        "src/utils/fluid_list.c",
+        "src/utils/fluid_ringbuffer.c",
+        "src/utils/fluid_settings.c",
+        "src/utils/fluid_sys.c",
+        "src/utils/fluid_sys_cpp11.cpp",
+    ] + glob([
+        "src/**/*.h",
+        "src/**/*.hpp",
+    ]),
+    hdrs = [
+        ":public_header",
+        ":version_header",
+    ] + glob(["include/fluidsynth/*.h"]),
+    copts = select({
+        "@platforms//os:linux": ["-pthread"],
+        "//conditions:default": [],
+    }),
+    cxxopts = ["-std=c++17"],
+    includes = [
+        "include",
+        "src",
+        "src/bindings",
+        "src/drivers",
+        "src/midi",
+        "src/rvoice",
+        "src/sfloader",
+        "src/synth",
+        "src/utils",
+    ],
+    linkopts = select({
+        "@platforms//os:linux": [
+            "-lm",
+            "-pthread",
+        ],
+        "//conditions:default": [],
+    }),
+    linkstatic = True,
+    target_compatible_with = select({
+        "@platforms//os:linux": [],
+        "@platforms//os:macos": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    visibility = ["//visibility:public"],
+    deps = ["@gcem"],
+)
