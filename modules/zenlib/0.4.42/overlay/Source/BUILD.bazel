@@ -1,0 +1,200 @@
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# Upstream probes for both. The sources test only HAVE_GMTIME_R, which selects gmtime_r and localtime_r over the
+# non-reentrant gmtime and localtime.
+_POSIX_REENTRANT_TIME = [
+    "HAVE_GMTIME_R",
+    "HAVE_LOCALTIME_R",
+]
+
+# srcs mirror libzen_la_SOURCES (Makefile.am) exactly: 23 units. HTTP_Client.cpp and PreComp.cpp are in the tree
+# but not part of libzen — omit them here too.
+#
+# Requires C++11 or later.
+cc_library(
+    name = "zen",
+    srcs = [
+        "ZenLib/Conf.cpp",
+        "ZenLib/CriticalSection.cpp",
+        "ZenLib/Dir.cpp",
+        "ZenLib/File.cpp",
+        "ZenLib/FileName.cpp",
+        "ZenLib/Format/Html/Html_Handler.cpp",
+        "ZenLib/Format/Html/Html_Request.cpp",
+        "ZenLib/Format/Http/Http_Cookies.cpp",
+        "ZenLib/Format/Http/Http_Handler.cpp",
+        "ZenLib/Format/Http/Http_Request.cpp",
+        "ZenLib/Format/Http/Http_Utils.cpp",
+        "ZenLib/InfoMap.cpp",
+        "ZenLib/Thread.cpp",
+        "ZenLib/Translation.cpp",
+        "ZenLib/Utils.cpp",
+        "ZenLib/Ztring.cpp",
+        "ZenLib/ZtringList.cpp",
+        "ZenLib/ZtringListList.cpp",
+        "ZenLib/ZtringListListF.cpp",
+        ":int128_srcs",
+        ":memory_debug_srcs",
+        ":os_utils_srcs",
+    ],
+    # The headers Makefile.am installs, less HTTP_Client.h and HTTP_Client/: upstream installs those but
+    # compiles neither HTTP_Client.cpp nor HTTP_Client/*.c, so libzen has no definitions behind them.
+    hdrs = [
+        "ZenLib/BitStream.h",
+        "ZenLib/BitStream_Fast.h",
+        "ZenLib/BitStream_LE.h",
+        "ZenLib/Conf.h",
+        "ZenLib/Conf_Internal.h",
+        "ZenLib/CriticalSection.h",
+        "ZenLib/Dir.h",
+        "ZenLib/File.h",
+        "ZenLib/FileName.h",
+        "ZenLib/Format/Html/Html_Handler.h",
+        "ZenLib/Format/Html/Html_Request.h",
+        "ZenLib/Format/Http/Http_Cookies.h",
+        "ZenLib/Format/Http/Http_Handler.h",
+        "ZenLib/Format/Http/Http_Request.h",
+        "ZenLib/Format/Http/Http_Utils.h",
+        "ZenLib/InfoMap.h",
+        "ZenLib/OS_Utils.h",
+        "ZenLib/PreComp.h",
+        "ZenLib/Thread.h",
+        "ZenLib/Trace.h",
+        "ZenLib/Translation.h",
+        "ZenLib/Utils.h",
+        "ZenLib/Ztring.h",
+        "ZenLib/ZtringList.h",
+        "ZenLib/ZtringListList.h",
+        "ZenLib/ZtringListListF.h",
+        ":int128_hdrs",
+        ":memory_debug_hdrs",
+    ],
+    # Public-ABI define: UNICODE picks the wide Ztring representation consumers must compile against, so it propagates
+    # (not local_defines). CMake declares UNICODE _UNICODE PUBLIC; _UNICODE alone is redundant (Conf.h derives it).
+    defines = [
+        "UNICODE",
+        "_UNICODE",
+    ] + select({
+        # configure.ac probes whether size_t is unsigned long and exports SIZE_T_IS_LONG, which gates Ztring's
+        # size_t overloads. Conf.h only derives it from __LP64__ or MACOSX, which misses wasm32's 32-bit unsigned long
+        # size_t and leaves size_t arguments ambiguous across the fixed-width overloads.
+        "@platforms//cpu:wasm32": ["SIZE_T_IS_LONG"],
+        "//conditions:default": [],
+    }),
+    includes = ["."],
+    # Stands in for CMake's FIND_PACKAGE(Threads) link probe; configure.ac hardcodes -lpthread instead. ZenLib calls
+    # pthreads everywhere but Windows, which uses Win32 threads; glibc before 2.34 keeps them in a separate libpthread,
+    # macOS in libSystem.
+    linkopts = select(
+        {
+            "@platforms//os:emscripten": [],
+            "@platforms//os:linux": ["-lpthread"],
+            "@platforms//os:macos": [],
+            "@platforms//os:windows": [],
+        },
+        no_match_error = "zen: no declared thread library for this target OS. Add an @platforms//os arm: " +
+                         "[\"-lpthread\"] where pthreads are a separate library, otherwise [].",
+    ) + select({
+        # OS_Utils.cpp's shell and window calls. CMake, MSBuild and MinGW link both by default; Bazel's MSVC toolchain
+        # links neither.
+        "@rules_cc//cc/compiler:msvc-cl": [
+            "-DEFAULTLIB:shell32.lib",
+            "-DEFAULTLIB:user32.lib",
+        ],
+        "@rules_cc//cc/compiler:clang-cl": [
+            "-DEFAULTLIB:shell32.lib",
+            "-DEFAULTLIB:user32.lib",
+        ],
+        "//conditions:default": [],
+    }),
+    # configure.ac's enable_large_files, on by default. File.cpp and Dir.cpp call stat, which fails on files over 2 GiB
+    # where off_t is 32-bit. No installed header uses off_t, so these stay local.
+    local_defines = [
+        "_LARGE_FILES",
+        "_FILE_OFFSET_BITS=64",
+    ] + select(
+        {
+            "@platforms//os:emscripten": _POSIX_REENTRANT_TIME,
+            "@platforms//os:linux": _POSIX_REENTRANT_TIME,
+            "@platforms//os:macos": _POSIX_REENTRANT_TIME,
+            # The Windows CRT has gmtime_s, not gmtime_r — record the absence, don't default it.
+            "@platforms//os:windows": [],
+        },
+        no_match_error = "zen: no declared libc reentrant-time capability for this target OS. Add an " +
+                         "@platforms//os arm: _POSIX_REENTRANT_TIME if the libc provides gmtime_r/localtime_r, otherwise [].",
+    ),
+    visibility = ["//:__pkg__"],
+)
+
+# debian/copyright puts these files under Zlib; Jan Ringos' notice in them states no license.
+package_metadata(
+    name = "int128_metadata",
+    attributes = ["//:license"],
+    purl = "pkg:generic/int128@1.1",  # "Version: 1.1" in int128s.h and int128u.h
+)
+
+# Jan Ringos' int128 and uint128 classes, adapted for ZenLib.
+filegroup(
+    name = "int128_srcs",
+    srcs = [
+        "ZenLib/int128s.cpp",
+        "ZenLib/int128u.cpp",
+    ],
+    applicable_licenses = [
+        ":int128_metadata",
+        "//:package_metadata",
+    ],
+)
+
+filegroup(
+    name = "int128_hdrs",
+    srcs = [
+        "ZenLib/int128s.h",
+        "ZenLib/int128u.h",
+    ],
+    applicable_licenses = [
+        ":int128_metadata",
+        "//:package_metadata",
+    ],
+)
+
+# No license attribute: MemoryDebug.h names the tutorial it is based on but no license for it.
+package_metadata(
+    name = "moteur3d_metadata",
+    purl = "pkg:generic/moteur3d",  # http://loulou.developpez.com/tutoriels/moteur3d/partie1/
+)
+
+filegroup(
+    name = "memory_debug_srcs",
+    srcs = ["ZenLib/MemoryDebug.cpp"],
+    applicable_licenses = [
+        ":moteur3d_metadata",
+        "//:package_metadata",
+    ],
+)
+
+filegroup(
+    name = "memory_debug_hdrs",
+    srcs = ["ZenLib/MemoryDebug.h"],
+    applicable_licenses = [
+        ":moteur3d_metadata",
+        "//:package_metadata",
+    ],
+)
+
+# No license attribute: OS_Utils.cpp names the author but no license of theirs.
+package_metadata(
+    name = "tbffolder_metadata",
+    purl = "pkg:generic/tbffolder",
+)
+
+# The Windows folder picker in OS_Utils.cpp is extracted from Torsten Johann's TBffolder.
+filegroup(
+    name = "os_utils_srcs",
+    srcs = ["ZenLib/OS_Utils.cpp"],
+    applicable_licenses = [
+        "//:package_metadata",
+        ":tbffolder_metadata",
+    ],
+)
