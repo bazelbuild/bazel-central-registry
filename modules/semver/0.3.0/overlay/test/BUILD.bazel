@@ -1,0 +1,69 @@
+# The tests that upstream registers with ctest (test/CMakeLists.txt): the
+# Catch2 suite in test.cpp built once per C++ standard, as semver-cpp17.t,
+# semver-cpp20.t and, with MSVC only, semver-cpplatest.t. Upstream also builds
+# them with -Werror (/WX), which is left out so that new compiler warnings
+# don't break the build. The examples are built as upstream's CMake does.
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+cc_library(
+    name = "catch2",
+    testonly = True,
+    hdrs = ["3rdparty/Catch2/catch.hpp"],
+    # The bundled Catch v2.10.0 sizes its signal stack with MINSIGSTKSZ, which
+    # glibc >= 2.34 no longer defines as a constant (fixed in Catch v2.13.5).
+    # Without POSIX signal handling a crashing test still fails, but without
+    # Catch's report of the signal.
+    defines = ["CATCH_CONFIG_NO_POSIX_SIGNALS"],
+    strip_include_prefix = "3rdparty/Catch2",
+)
+
+[
+    cc_test(
+        name = "semver_%s_test" % name,
+        srcs = ["test.cpp"],
+        copts = select({
+            "@rules_cc//cc/compiler:clang-cl": [
+                "/std:" + std,
+                "/permissive-",
+            ],
+            "@rules_cc//cc/compiler:msvc-cl": [
+                "/std:" + std,
+                "/permissive-",
+            ],
+            "//conditions:default": ["-std=" + std],
+        }),
+        target_compatible_with = select({
+            "@rules_cc//cc/compiler:clang-cl": [],
+            "@rules_cc//cc/compiler:msvc-cl": [],
+            "//conditions:default": [] if std != "c++latest" else ["@platforms//:incompatible"],
+        }),
+        deps = [
+            ":catch2",
+            "@semver",
+        ],
+    )
+    for name, std in [
+        ("cpp17", "c++17"),
+        ("cpp20", "c++20"),
+        ("cpplatest", "c++latest"),
+    ]
+]
+
+[
+    cc_binary(
+        name = example,
+        srcs = ["@semver//:example/%s.cpp" % example],
+        copts = select({
+            "@rules_cc//cc/compiler:clang-cl": ["/std:c++17"],
+            "@rules_cc//cc/compiler:msvc-cl": ["/std:c++17"],
+            "//conditions:default": ["-std=c++17"],
+        }),
+        deps = ["@semver"],
+    )
+    for example in [
+        "basic_example",
+        "range_example",
+    ]
+]
