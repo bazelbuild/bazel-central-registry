@@ -1,0 +1,52 @@
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+# One call into each library, as a consumer links them: isc's memory contexts
+# and address parsing, dns's names and the type and class tables lib/dns/gen
+# writes, isccfg's parser and irs's resolv.conf reader.
+cc_test(
+    name = "bind_smoke_test",
+    size = "small",
+    srcs = ["bind_smoke_test.c"],
+    deps = [
+        "//:dns",
+        "//:irs",
+        "//:isc",
+        "//:isccfg",
+    ],
+)
+
+PROGRAMS = {
+    "ARPANAME": "//:arpaname",
+    "DIG": "//:dig",
+    "DNSSEC_KEYGEN": "//:dnssec-keygen",
+    "DNSSEC_SIGNZONE": "//:dnssec-signzone",
+    "DNSSEC_VERIFY": "//:dnssec-verify",
+    "NAMED": "//:named",
+    "NAMED_CHECKCONF": "//:named-checkconf",
+    "NAMED_CHECKZONE": "//:named-checkzone",
+    "NAMED_COMPILEZONE": "//:named-compilezone",
+    "TSIG_KEYGEN": "//:tsig-keygen",
+}
+
+# The programs as a consumer runs them, ending with named serving a zone on a
+# loopback port to dig. A C++ program rather than a shell script, so the test
+# needs no shell toolchain.
+cc_test(
+    name = "bind_programs_test",
+    size = "small",
+    srcs = ["bind_programs_test.cc"],
+    copts = ["-std=c++17"],
+    data = PROGRAMS.values(),
+    env = {
+        name + "_RLOCATIONPATH": "$(rlocationpath {})".format(label)
+        for name, label in PROGRAMS.items()
+    } | select({
+        "//:threads_enabled": {"BIND_THREADS": "enabled"},
+        "//conditions:default": {"BIND_THREADS": "disabled"},
+    }) | select({
+        "//:openssl_auto": {"BIND_OPENSSL": "enabled"},
+        "//:openssl_enabled": {"BIND_OPENSSL": "enabled"},
+        "//conditions:default": {"BIND_OPENSSL": "disabled"},
+    }),
+    deps = ["@rules_cc//cc/runfiles"],
+)
