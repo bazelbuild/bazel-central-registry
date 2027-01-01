@@ -1,0 +1,176 @@
+"""
+Copyright 2025 He Jia <mofhejia@163.com>. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================
+"""
+
+module(
+    name = "execution-ucx",
+    bazel_compatibility = [">=7.2.1"],
+    version = "0.0.1",
+)
+
+# setting hermetic ML toolchain for C++ and CUDA
+bazel_dep(name = "rules_ml_toolchain", version = "0.4.0-rc1")
+git_override(
+    module_name = "rules_ml_toolchain",
+    commit = "11bbb592cb4d7cbc8ae07d6a4e5ad58ee38605f2",
+    remote = "https://github.com/google-ml-infra/rules_ml_toolchain.git",
+)
+
+register_toolchains("@rules_ml_toolchain//cc:linux_x86_64_linux_x86_64_cuda")
+
+cuda_json_ext = use_extension("@rules_ml_toolchain//extensions:cuda_json.bzl", "cuda_json_ext")
+use_repo(cuda_json_ext, "cuda_redist_json")
+
+cuda_redist_init_ext = use_extension("@rules_ml_toolchain//extensions:cuda_redist_init.bzl", "cuda_redist_init_ext")
+use_repo(
+    cuda_redist_init_ext,
+    "cuda_cccl",
+    "cuda_cudart",
+    "cuda_cudnn",
+    "cuda_cupti",
+    "cuda_driver",
+    "cuda_nvcc",
+    "cuda_nvml",
+    "cuda_nvtx",
+    "cuda_profiler_api",
+)
+
+cuda_configure_ext = use_extension("@rules_ml_toolchain//extensions:cuda_configure.bzl", "cuda_configure_ext")
+use_repo(cuda_configure_ext, "local_config_cuda")
+
+# # setting Nvidia stdexec as default tensor container for replacing libunifex
+# stdexec_deps = use_extension("//third_party/nvidia_stdexec:extensions.bzl", "nvidia_stdexec_dep")
+# use_repo(stdexec_deps, "stdexec")
+
+# setting Meta libunifex as default CPP stdexec implement
+bazel_dep(name = "liburing", version = "2.14")
+single_version_override(
+    module_name = "liburing",
+    patch_cmds = [
+        "sed -i 's/has_idtype_t=\"no\"/has_idtype_t=\"yes\"/g' configure",
+    ],
+    version = "2.14",
+)
+
+unifex_deps = use_extension("//third_party/libunifex:extensions.bzl", "libunifex_dep")
+use_repo(unifex_deps, "unifex")
+
+# setting UCX for communication library
+ucx_deps = use_extension("//third_party/openucx:extensions.bzl", "openucx_dependencie")
+
+# ucx_deps.ucx_library(name = "ucx", ucx_path = "/opt/nvidia/hpc_sdk/Linux_x86_64/2024/comm_libs/12.5/hpcx/latest/ucx/")  # A local UCX path
+ucx_deps.ucx_archive(
+    name = "ucx",
+    sha256 = "7c8a6093cada179aa1d851b83625e3b25ed5658966e309de5118c27a038c7ef9",
+    version = "1.20.0",
+)
+use_repo(ucx_deps, "ucx")
+
+ucx_rdma_deps = use_extension("//third_party/openucx:extensions.bzl", "openucx_rdma_deps")
+use_repo(ucx_rdma_deps, "gdrcopy", "infiniband_diags", "knem", "libfuse", "libfuse_libs", "numactl", "numactl_libs", "rdma_core", "rdma_core_libs", "xpmem")
+
+# setting cista for RPC serialization/deserialization
+cista_deps = use_extension("//third_party/cista:extensions.bzl", "cista_dep")
+use_repo(cista_deps, "cista")
+
+# setting plf::hive for object hive
+hive_deps = use_extension("//third_party/plf_hive:extensions.bzl", "plf_hive_dep")
+use_repo(hive_deps, "plf_hive")
+
+# setting dlpack for tensor packaging
+dlpack_deps = use_extension("//third_party/dlpack:extensions.bzl", "dlpack_dep")
+use_repo(dlpack_deps, "dlpack")
+
+# setting avro for RPC checkpointing convertor
+bazel_dep(name = "avro-cpp", version = "1.12.0")
+
+# setting proxy for next generation polymorphism in C++
+proxy_deps = use_extension("//third_party/proxy:extensions.bzl", "proxy_dep")
+use_repo(proxy_deps, "proxy")
+
+# setting nanobind for Python bindings
+bazel_dep(name = "nanobind", version = "2.9.2")
+
+# Override bzip2 for pybind11 project to fix the POSIX compatibility issue
+bzip2_deps = use_extension("//third_party/bzip2:extensions.bzl", "bzip2_dep")
+use_repo(bzip2_deps, "bzip2")
+
+# Register the CPython toolchains for the native extension and Python tests.
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.defaults(
+    python_version = "3.12",
+    python_version_env = "HERMETIC_PYTHON_VERSION",
+)
+python.toolchain(python_version = "3.12")
+python.toolchain(python_version = "3.13")
+python.toolchain(python_version = "3.14")
+python.toolchain(python_version = "3.15")
+
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+pip.parse(
+    hub_name = "pypi_mods",
+    python_version = "3.12",
+    requirements_lock = "//axon/python:requirements_lock.txt",
+)
+pip.parse(
+    hub_name = "pypi_mods",
+    python_version = "3.13",
+    requirements_lock = "//axon/python:requirements_lock.txt",
+)
+pip.parse(
+    hub_name = "pypi_mods",
+    python_version = "3.14",
+    requirements_lock = "//axon/python:requirements_lock.txt",
+)
+pip.parse(
+    hub_name = "pypi_mods",
+    python_version = "3.15",
+    requirements_lock = "//axon/python:requirements_lock.txt",
+)
+use_repo(pip, "pypi_mods")
+
+# basic bazel dependencies
+bazel_dep(name = "rules_shell", version = "0.6.1", dev_dependency = True)
+
+bazel_dep(name = "rules_cc", version = "0.2.17")
+bazel_dep(name = "rules_python", version = "2.4.6")
+
+# Hedron's Compile Commands Extractor for Bazel
+# https://github.com/hedronvision/bazel-compile-commands-extractor
+bazel_dep(name = "hedron_compile_commands", dev_dependency = True)
+git_override(
+    module_name = "hedron_compile_commands",
+    commit = "abb61a688167623088f8768cc9264798df6a9d10",
+    patch_strip = 1,
+    patches = [
+        "//third_party:hedron_rules_python.patch",
+        "//third_party:hedron_header_dependencies.patch",
+        "//third_party:hedron_clangd_include_flags.patch",
+        "//third_party:hedron_compile_prerequisites.patch",
+    ],
+    remote = "https://github.com/hedronvision/bazel-compile-commands-extractor.git",
+    # Replace the commit hash (above) with the latest (https://github.com/hedronvision/bazel-compile-commands-extractor/commits/main).
+    # Even better, set up Renovate and let it do the work for you (see "Suggestion: Updates" in the README).
+)
+
+bazel_dep(name = "platforms", version = "0.0.11")
+
+bazel_dep(name = "bazel_skylib", version = "1.7.1", dev_dependency = True)
+bazel_dep(
+    name = "googletest",
+    version = "1.16.0.bcr.1",
+    dev_dependency = True,
+)
