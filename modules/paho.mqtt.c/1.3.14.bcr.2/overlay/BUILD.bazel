@@ -1,0 +1,224 @@
+load("@cmake_configure_file//:cmake_configure_file.bzl", "cmake_configure_file")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_test")
+load(":client.bzl", "paho_client")
+
+cmake_configure_file(
+    name = "configure_version_info",
+    src = "src/VersionInfo.h.in",
+    out = "VersionInfo.h",
+    cmakelists = ["src/CMakeLists.txt"],
+    defines = [
+        "BUILD_TIMESTAMP=redacted",
+        "PROJECT_VERSION=" + module_version(),
+        "PROJECT_VERSION_MAJOR=" + module_version().split(".")[0],
+        "PROJECT_VERSION_MINOR=" + module_version().split(".")[1],
+        "PROJECT_VERSION_PATCH=" + module_version().split(".")[2],
+    ],
+)
+
+_COMMON_SRCS = ["VersionInfo.h"] + glob(
+    [
+        "src/*.c",
+        "src/*.h",
+    ],
+    exclude = [
+        "src/MQTTClient.c",
+        "src/MQTTAsync.c",
+        "src/MQTTAsyncUtils.c",
+        "src/MQTTVersion.c",
+        "src/MQTTAsync.h",
+        "src/MQTTAsyncUtils.h",
+    ],
+)
+
+_COMMON_HDRS = [
+    "src/MQTTClientPersistence.h",
+    "src/MQTTExportDeclarations.h",
+    "src/MQTTProperties.h",
+    "src/MQTTReasonCodes.h",
+    "src/MQTTSubscribeOpts.h",
+    "src/MQTTClient.h",
+]
+
+config_setting(
+    name = "windows_msvc",
+    constraint_values = ["@platforms//os:windows"],
+    flag_values = {"@bazel_tools//tools/cpp:compiler": "msvc-cl"},
+)
+
+config_setting(
+    name = "windows_clang_cl",
+    constraint_values = ["@platforms//os:windows"],
+    flag_values = {"@bazel_tools//tools/cpp:compiler": "clang-cl"},
+)
+
+# 1.3.14 uses bool as a typedef in MQTTPacket.h. GCC 15 defaults to C23,
+# which makes bool a keyword. Keep GNU-style drivers on the pre-C23 dialect.
+_COPTS = select({
+    ":windows_msvc": [],
+    ":windows_clang_cl": [],
+    "//conditions:default": ["-std=gnu17"],
+})
+
+# Base64, WebSocket UUIDs and sockets use these system libraries.
+_MSVC_LINKOPTS = [
+    "-defaultlib:crypt32.lib",
+    "-defaultlib:rpcrt4.lib",
+    "-defaultlib:ws2_32.lib",
+]
+
+_LINKOPTS = select({
+    ":windows_msvc": _MSVC_LINKOPTS,
+    ":windows_clang_cl": _MSVC_LINKOPTS,
+    "@platforms//os:windows": [
+        "-lcrypt32",
+        "-lrpcrt4",
+        "-lws2_32",
+    ],
+    "//conditions:default": [],
+})
+
+_DEPS = [
+    "@boringssl//:crypto",
+    "@boringssl//:ssl",
+] + select({
+    "@platforms//os:windows": [],
+    "//conditions:default": ["@libuuid"],
+})
+
+paho_client(
+    name = "mqtt3cs",
+    srcs = _COMMON_SRCS + ["src/MQTTClient.c"],
+    hdrs = _COMMON_HDRS,
+    copts = _COPTS,
+    linkopts = _LINKOPTS,
+    sample = "MQTTClient_publish",
+    deps = _DEPS,
+)
+
+paho_client(
+    name = "mqtt3as",
+    srcs = _COMMON_SRCS + [
+        "src/MQTTAsync.c",
+        "src/MQTTAsyncUtils.c",
+    ],
+    hdrs = _COMMON_HDRS + [
+        "src/MQTTAsync.h",
+        "src/MQTTAsyncUtils.h",
+    ],
+    copts = _COPTS,
+    linkopts = _LINKOPTS,
+    sample = "MQTTAsync_publish",
+    deps = _DEPS,
+)
+
+alias(
+    name = "paho.mqtt.c",
+    actual = ":mqtt3as",
+    visibility = ["//visibility:public"],
+)
+
+# On Windows this tool loads the Paho DLLs by name with LoadLibrary.
+cc_binary(
+    name = "MQTTVersion",
+    srcs = ["src/MQTTVersion.c"],
+    linkshared = select({
+        "@platforms//os:windows": False,
+        "//conditions:default": True,
+    }),
+    linkstatic = select({
+        "@platforms//os:windows": True,
+        "//conditions:default": False,
+    }),
+    deps = select({
+        "@platforms//os:windows": [
+            ":mqtt3as_shared",
+            ":mqtt3cs_shared",
+        ],
+        "//conditions:default": [
+            ":mqtt3as",
+            ":mqtt3cs",
+        ],
+    }),
+)
+
+# The upstream package test creates a client, sets callbacks and destroys it
+# without connecting to a broker.
+cc_test(
+    name = "test_package",
+    size = "small",
+    srcs = ["test_package/test_package.c"],
+    tags = ["manual"],
+    deps = [":mqtt3cs"],
+)
+
+cc_test(
+    name = "test_package_shared",
+    size = "small",
+    srcs = ["test_package/test_package.c"],
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [":mqtt3cs_shared"],
+)
+
+# Use the test entry points in src/CMakeLists.txt with and without TLS.
+cc_test(
+    name = "Base64Test",
+    size = "small",
+    srcs = [
+        "src/Base64.c",
+        "src/Base64.h",
+    ],
+    linkopts = _LINKOPTS,
+    local_defines = ["BASE64_TEST"],
+    tags = ["manual"],
+)
+
+cc_test(
+    name = "Base64TestOpenSSL",
+    size = "small",
+    srcs = [
+        "src/Base64.c",
+        "src/Base64.h",
+    ],
+    linkopts = _LINKOPTS,
+    local_defines = [
+        "OPENSSL",
+        "BASE64_TEST",
+    ],
+    tags = ["manual"],
+    deps = _DEPS,
+)
+
+cc_test(
+    name = "Sha1Test",
+    size = "small",
+    srcs = [
+        "src/SHA1.c",
+        "src/SHA1.h",
+    ],
+    # The Windows implementation calls CryptAcquireContext.
+    linkopts = select({
+        ":windows_msvc": ["-defaultlib:advapi32.lib"],
+        ":windows_clang_cl": ["-defaultlib:advapi32.lib"],
+        "@platforms//os:windows": ["-ladvapi32"],
+        "//conditions:default": [],
+    }),
+    local_defines = ["SHA1_TEST"],
+    tags = ["manual"],
+)
+
+cc_test(
+    name = "Sha1TestOpenSSL",
+    size = "small",
+    srcs = [
+        "src/SHA1.c",
+        "src/SHA1.h",
+    ],
+    local_defines = [
+        "OPENSSL",
+        "SHA1_TEST",
+    ],
+    tags = ["manual"],
+    deps = _DEPS,
+)
