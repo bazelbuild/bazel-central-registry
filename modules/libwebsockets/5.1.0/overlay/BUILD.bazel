@@ -1,0 +1,900 @@
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_cc_autoconf//autoconf:autoconf.bzl", "autoconf")
+load("@rules_cc_autoconf//autoconf:autoconf_hdr.bzl", "autoconf_hdr")
+load("@rules_cc_autoconf//autoconf:checks.bzl", "checks", "utils")
+
+licenses(["notice"])  # MIT
+
+###############################################################################
+# TLS configuration -- enable with: --@libwebsockets//:with_tls=True
+###############################################################################
+
+bool_flag(
+    name = "with_tls",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "tls_enabled",
+    flag_values = {":with_tls": "True"},
+)
+
+###############################################################################
+# CMake template converter (cmakedefine -> #undef)
+###############################################################################
+
+cc_binary(
+    name = "cmakedefine_converter",
+    srcs = ["cmakedefine_converter.cc"],
+)
+
+###############################################################################
+# Convert CMake .h.in templates to autoconf-compatible #undef templates
+###############################################################################
+
+genrule(
+    name = "gen_lws_config_h_in",
+    srcs = ["cmake/lws_config.h.in"],
+    outs = ["autoconf/lws_config.h.in"],
+    cmd = "$(execpath :cmakedefine_converter) $< $@",
+    tools = [":cmakedefine_converter"],
+)
+
+genrule(
+    name = "gen_lws_config_private_h_in",
+    srcs = ["cmake/lws_config_private.h.in"],
+    outs = ["autoconf/lws_config_private.h.in"],
+    cmd = "$(execpath :cmakedefine_converter) $< $@",
+    tools = [":cmakedefine_converter"],
+)
+
+###############################################################################
+# Autoconf checks -- platform capability detection + feature flags
+###############################################################################
+
+autoconf(
+    name = "lws_config_checks",
+    checks = [
+        # =================================================================
+        # Header checks
+        # =================================================================
+        checks.AC_CHECK_HEADER(
+            "malloc.h",
+            define = "LWS_HAVE_MALLOC_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "pthread.h",
+            define = "LWS_HAVE_PTHREAD_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "stdint.h",
+            define = "LWS_HAVE_STDINT_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "sys/types.h",
+            define = "LWS_HAVE_SYS_TYPES_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "sys/capability.h",
+            define = "LWS_HAVE_SYS_CAPABILITY_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "net/ethernet.h",
+            define = "LWS_HAVE_NET_ETHERNET_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "net/if_ether.h",
+            define = "LWS_HAVE_NET_IF_ETHER_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "linux/ipv6.h",
+            define = "LWS_HAVE_LINUX_IPV6_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "systemd/sd-daemon.h",
+            define = "LWS_HAVE_SYSTEMD_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "in6addr.h",
+            define = "LWS_HAVE_IN6ADDR_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "memory.h",
+            define = "LWS_HAVE_MEMORY_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "netinet/in.h",
+            define = "LWS_HAVE_NETINET_IN_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "stdlib.h",
+            define = "LWS_HAVE_STDLIB_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "strings.h",
+            define = "LWS_HAVE_STRINGS_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "string.h",
+            define = "LWS_HAVE_STRING_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "sys/prctl.h",
+            define = "LWS_HAVE_SYS_PRCTL_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "sys/resource.h",
+            define = "LWS_HAVE_SYS_RESOURCE_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "sys/socket.h",
+            define = "LWS_HAVE_SYS_SOCKET_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "sys/sockio.h",
+            define = "LWS_HAVE_SYS_SOCKIO_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "sys/stat.h",
+            define = "LWS_HAVE_SYS_STAT_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "unistd.h",
+            define = "LWS_HAVE_UNISTD_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "vfork.h",
+            define = "LWS_HAVE_VFORK_H",
+        ),
+        checks.AC_CHECK_HEADER(
+            "inttypes.h",
+            define = "LWS_HAVE_INTTYPES_H",
+        ),
+
+        # =================================================================
+        # Function checks
+        # =================================================================
+        checks.AC_CHECK_FUNC(
+            "atoll",
+            define = "LWS_HAVE_ATOLL",
+        ),
+        checks.AC_CHECK_FUNC(
+            "clock_gettime",
+            define = "LWS_HAVE_CLOCK_GETTIME",
+        ),
+        checks.AC_CHECK_FUNC(
+            "execvpe",
+            define = "LWS_HAVE_EXECVPE",
+        ),
+        checks.AC_CHECK_FUNC(
+            "localtime_r",
+            define = "LWS_HAVE_LOCALTIME_R",
+        ),
+        checks.AC_CHECK_FUNC(
+            "gmtime_r",
+            define = "LWS_HAVE_GMTIME_R",
+        ),
+        checks.AC_CHECK_FUNC(
+            "ctime_r",
+            define = "LWS_HAVE_CTIME_R",
+        ),
+        checks.AC_CHECK_FUNC(
+            "getgrgid_r",
+            define = "LWS_HAVE_GETGRGID_R",
+        ),
+        checks.AC_CHECK_FUNC(
+            "getgrnam_r",
+            define = "LWS_HAVE_GETGRNAM_R",
+        ),
+        checks.AC_CHECK_FUNC(
+            "getpwuid_r",
+            define = "LWS_HAVE_GETPWUID_R",
+        ),
+        checks.AC_CHECK_FUNC(
+            "getpwnam_r",
+            define = "LWS_HAVE_GETPWNAM_R",
+        ),
+        checks.AC_CHECK_FUNC(
+            "malloc_trim",
+            define = "LWS_HAVE_MALLOC_TRIM",
+        ),
+        checks.AC_CHECK_FUNC(
+            "malloc_usable_size",
+            define = "LWS_HAVE_MALLOC_USABLE_SIZE",
+        ),
+        checks.AC_CHECK_FUNC(
+            "pipe2",
+            define = "LWS_HAVE_PIPE2",
+        ),
+        checks.AC_CHECK_FUNC(
+            "accept4",
+            define = "LWS_HAVE_ACCEPT4",
+        ),
+        checks.AC_CHECK_FUNC(
+            "eventfd",
+            define = "LWS_HAVE_EVENTFD",
+        ),
+        checks.AC_CHECK_FUNC(
+            "timegm",
+            define = "LWS_HAVE_TIMEGM",
+        ),
+        checks.AC_CHECK_FUNC(
+            "vfork",
+            define = "LWS_HAVE_VFORK",
+        ),
+        checks.AC_CHECK_FUNC(
+            "fork",
+            define = "LWS_HAVE_FORK",
+        ),
+        checks.AC_CHECK_FUNC(
+            "getppid",
+            define = "LWS_HAVE_GETPPID",
+        ),
+        checks.AC_CHECK_FUNC(
+            "sigaction",
+            define = "LWS_HAVE_SIGACTION",
+        ),
+        checks.AC_CHECK_FUNC(
+            "getenv",
+            define = "LWS_HAVE_GETENV",
+        ),
+        checks.AC_CHECK_FUNC(
+            "malloc",
+            define = "LWS_HAVE_MALLOC",
+        ),
+        checks.AC_CHECK_FUNC(
+            "strerror",
+            define = "LWS_HAVE_STRERROR",
+        ),
+        checks.AC_CHECK_FUNC(
+            "getopt_long",
+            define = "LWS_HAS_GETOPT_LONG",
+        ),
+        checks.AC_CHECK_FUNC(
+            "getifaddrs",
+            define = "LWS_HAVE_GETIFADDRS",
+        ),
+        checks.AC_CHECK_FUNC(
+            "getloadavg",
+            define = "LWS_HAVE_GETLOADAVG",
+        ),
+
+        # =================================================================
+        # Type checks
+        # =================================================================
+        checks.AC_CHECK_TYPE(
+            "intptr_t",
+            define = "LWS_HAS_INTPTR_T",
+            includes = ["#include <stdint.h>"],
+        ),
+        checks.AC_CHECK_TYPE(
+            "suseconds_t",
+            define = "LWS_HAVE_SUSECONDS_T",
+            includes = ["#include <sys/time.h>"],
+        ),
+
+        # =================================================================
+        # Compile / link checks for platform-specific APIs
+        # =================================================================
+        checks.AC_TRY_COMPILE(
+            code = utils.AC_LANG_PROGRAM(
+                ["#include <linux/rtnetlink.h>"],
+                "int x = RTA_PREF; (void)x;",
+            ),
+            define = "LWS_HAVE_RTA_PREF",
+        ),
+        checks.AC_TRY_COMPILE(
+            code = utils.AC_LANG_PROGRAM(
+                ["#include <linux/tcp.h>"],
+                "int x = TCP_USER_TIMEOUT; (void)x;",
+            ),
+            define = "LWS_HAVE_TCP_USER_TIMEOUT",
+        ),
+        checks.AC_TRY_LINK(
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#define _GNU_SOURCE",
+                    "#include <pthread.h>",
+                ],
+                'pthread_setname_np(pthread_self(), "t");',
+            ),
+            define = "LWS_HAS_PTHREAD_SETNAME_NP",
+        ),
+
+        # =================================================================
+        # Feature flags (unconditionally enabled)
+        # =================================================================
+        checks.AC_DEFINE("LWS_PLAT_UNIX"),
+        checks.AC_DEFINE("LWS_CLIENT_HTTP_PROXYING"),
+        checks.AC_DEFINE("LWS_ROLE_H1"),
+        checks.AC_DEFINE("LWS_ROLE_H2"),
+        checks.AC_DEFINE("LWS_ROLE_RAW"),
+        checks.AC_DEFINE("LWS_ROLE_RAW_FILE"),
+        checks.AC_DEFINE("LWS_ROLE_WS"),
+        checks.AC_DEFINE("LWS_WITH_NETWORK"),
+        checks.AC_DEFINE("LWS_WITH_POLL"),
+        checks.AC_DEFINE("LWS_WITH_UDP"),
+        checks.AC_DEFINE("LWS_WITH_IPV4"),
+        checks.AC_DEFINE("LWS_WITH_IPV6"),
+        checks.AC_DEFINE("LWS_WITH_CLIENT"),
+        checks.AC_DEFINE("LWS_WITH_SERVER"),
+        checks.AC_DEFINE("LWS_WITH_HTTP2"),
+        checks.AC_DEFINE("LWS_WITH_HTTP_BASIC_AUTH"),
+        checks.AC_DEFINE("LWS_WITH_HTTP_UNCOMMON_HEADERS"),
+        checks.AC_DEFINE("LWS_WITH_FILE_OPS"),
+        checks.AC_DEFINE("LWS_WITH_DIR"),
+        checks.AC_DEFINE("LWS_WITH_CUSTOM_HEADERS"),
+        checks.AC_DEFINE("LWS_WITH_CONMON"),
+        checks.AC_DEFINE("LWS_WITH_WOL"),
+        checks.AC_DEFINE("LWS_WITH_UNIX_SOCK"),
+        checks.AC_DEFINE("LWS_WITH_CACHE_NSCOOKIEJAR"),
+        checks.AC_DEFINE("LWS_WITH_CACHE_BLOB"),
+        checks.AC_DEFINE("LWS_WITH_SPAWN"),
+        checks.AC_DEFINE("LWS_WITH_STUB"),
+        checks.AC_DEFINE("LWS_WITH_LEJP"),
+        checks.AC_DEFINE("LWS_WITH_CBOR_FLOAT"),
+        checks.AC_DEFINE("LWS_WITH_LHP"),
+        checks.AC_DEFINE("LWS_WITH_LHP_UA_FLASH"),
+        checks.AC_DEFINE("LWS_WITH_HL"),
+        checks.AC_DEFINE("LWS_WITH_HL_LANG_C"),
+        checks.AC_DEFINE("LWS_WITH_HL_LANG_DIFF"),
+        checks.AC_DEFINE("LWS_WITH_MD"),
+        checks.AC_DEFINE("LWS_WITH_JSONRPC"),
+        checks.AC_DEFINE("LWS_WITH_SECURE_STREAMS"),
+        checks.AC_DEFINE("LWS_WITH_SYS_STATE"),
+        checks.AC_DEFINE("LWS_WITH_SYS_SMD"),
+        checks.AC_DEFINE("LWS_WITH_SYS_ASYNC_DNS"),
+        checks.AC_DEFINE("LWS_WITH_SYS_INFO"),
+        checks.AC_DEFINE("LWS_WITH_UPNG"),
+        checks.AC_DEFINE("LWS_WITH_GZINFLATE"),
+        checks.AC_DEFINE("LWS_WITH_JPEG"),
+        checks.AC_DEFINE("LWS_WITH_SVG"),
+        checks.AC_DEFINE("LWS_WITH_GIF"),
+        checks.AC_DEFINE("LWS_WITH_DLO"),
+        checks.AC_DEFINE("LWS_WITH_LWSAC"),
+        checks.AC_DEFINE("LWS_WITHOUT_EXTENSIONS"),
+        checks.AC_DEFINE("LWS_NO_DAEMONIZE"),
+        checks.AC_DEFINE("LWS_LOG_TAG_LIFECYCLE"),
+        checks.AC_DEFINE("LWS_LOGS_TIMESTAMP"),
+        checks.AC_DEFINE("LWS_SUPPRESS_DEPRECATED_API_WARNINGS"),
+        checks.AC_DEFINE("LWS_SSL_CLIENT_USE_OS_CA_CERTS"),
+
+        # Value defines
+        checks.AC_DEFINE(
+            "LWS_COMPRESSED_BACKTRACES_SNIP_POST",
+            value = "1",
+        ),
+        checks.AC_DEFINE(
+            "LWS_COMPRESSED_BACKTRACES_SNIP_PRE",
+            value = "2",
+        ),
+        checks.AC_DEFINE(
+            "LWS_OTA_VARIANT",
+            value = '"set-LWS_OTA_VARIANT"',
+        ),
+        checks.AC_DEFINE(
+            "LWS_BUILD_HASH",
+            value = '"bazel"',
+        ),
+        checks.AC_DEFINE(
+            "LWS_LIBRARY_VERSION",
+            value = '"5.1.0"',
+        ),
+
+        # Private header feature flags
+        checks.AC_DEFINE("LWS_HAVE_WORKING_FORK"),
+        checks.AC_DEFINE("LWS_HAVE_WORKING_VFORK"),
+    ] + select({
+        "@platforms//os:linux": [
+            checks.AC_DEFINE("LWS_WITH_NETLINK"),
+            checks.AC_DEFINE("LWS_WITH_ROUTING"),
+            checks.AC_DEFINE("LWS_WITH_BINDTODEVICE"),
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+###############################################################################
+# TLS checks -- the OpenSSL probes of lib/tls/CMakeLists.txt. These must end up in
+# lws_config.h: the public headers change struct layouts on LWS_WITH_TLS.
+###############################################################################
+
+OPENSSL_FUNCS = {
+    "BN_bn2binpad": "LWS_HAVE_BN_bn2binpad",
+    "ECDSA_SIG_set0": "LWS_HAVE_ECDSA_SIG_set0",
+    "EC_KEY_new_by_curve_name": "LWS_HAVE_EC_KEY_new_by_curve_name",
+    "EC_POINT_get_affine_coordinates": "LWS_HAVE_EC_POINT_get_affine_coordinates",
+    "EC_POINT_is_on_curve": "LWS_HAVE_EC_POINT_is_on_curve",
+    "EVP_PKEY_Q_keygen": "LWS_HAVE_EVP_PKEY_Q_KEYGEN",
+    "EVP_PKEY_get_bn_param": "LWS_HAVE_EVP_PKEY_GET_BN_PARAM",
+    "EVP_PKEY_new_raw_private_key": "LWS_HAVE_EVP_PKEY_new_raw_private_key",
+    "EVP_aes_128_cfb128": "LWS_HAVE_EVP_aes_128_cfb128",
+    "EVP_aes_128_cfb8": "LWS_HAVE_EVP_aes_128_cfb8",
+    "EVP_aes_128_ctr": "LWS_HAVE_EVP_aes_128_ctr",
+    "EVP_aes_128_ecb": "LWS_HAVE_EVP_aes_128_ecb",
+    "EVP_aes_128_ofb": "LWS_HAVE_EVP_aes_128_ofb",
+    "EVP_aes_128_wrap": "LWS_HAVE_EVP_aes_128_wrap",
+    "EVP_aes_128_xts": "LWS_HAVE_EVP_aes_128_xts",
+    "EVP_aes_192_cfb128": "LWS_HAVE_EVP_aes_192_cfb128",
+    "EVP_aes_192_cfb8": "LWS_HAVE_EVP_aes_192_cfb8",
+    "EVP_aes_256_cfb128": "LWS_HAVE_EVP_aes_256_cfb128",
+    "EVP_aes_256_cfb8": "LWS_HAVE_EVP_aes_256_cfb8",
+    "HMAC_CTX_new": "LWS_HAVE_HMAC_CTX_new",
+    "RSA_set0_key": "LWS_HAVE_RSA_SET0_KEY",
+    "SSL_CTX_EVP_PKEY_new_raw_private_key": "LWS_HAVE_SSL_CTX_EVP_PKEY_new_raw_private_key",
+    "SSL_CTX_get0_certificate": "LWS_HAVE_SSL_CTX_get0_certificate",
+    "SSL_CTX_load_verify_dir": "LWS_HAVE_SSL_CTX_load_verify_dir",
+    "SSL_CTX_load_verify_file": "LWS_HAVE_SSL_CTX_load_verify_file",
+    "SSL_CTX_set1_param": "LWS_HAVE_SSL_CTX_set1_param",
+    "SSL_CTX_set_ciphersuites": "LWS_HAVE_SSL_CTX_set_ciphersuites",
+    "SSL_CTX_set_keylog_callback": "LWS_HAVE_SSL_CTX_set_keylog_callback",
+    "SSL_SESSION_set1_ticket_appdata": "LWS_HAVE_SSL_SESSION_set1_ticket_appdata",
+    "SSL_SESSION_set_time": "LWS_HAVE_SSL_SESSION_set_time",
+    "SSL_SESSION_up_ref": "LWS_HAVE_SSL_SESSION_up_ref",
+    "SSL_get0_alpn_selected": "LWS_HAVE_SSL_get0_alpn_selected",
+    "SSL_set_alpn_protos": "LWS_HAVE_SSL_set_alpn_protos",
+    "SSL_set_info_callback": "LWS_HAVE_SSL_SET_INFO_CALLBACK",
+    "TLS_client_method": "LWS_HAVE_TLS_CLIENT_METHOD",
+    "TLSv1_2_client_method": "LWS_HAVE_TLSV1_2_CLIENT_METHOD",
+    "X509_VERIFY_PARAM_set1_host": "LWS_HAVE_X509_VERIFY_PARAM_set1_host",
+    "X509_get_key_usage": "LWS_HAVE_X509_get_key_usage",
+}
+
+# Without LWS_HAVE_SSL_CTX_SET_ECDH_AUTO, whose probe fails upstream too: it would replace
+# SSL_CTX_set_dh_auto() with a macro that does nothing since OpenSSL 1.1.
+OPENSSL_PROGRAMS = {
+    "LWS_HAVE_EVP_MD_CTX_free": "EVP_MD_CTX *md_ctx = NULL; EVP_MD_CTX_free(md_ctx);",
+    "LWS_HAVE_EVP_PKEY_CTX_set_rsa_oaep_md": "EVP_PKEY_CTX_set_rsa_oaep_md(NULL, EVP_sha256());",
+    "LWS_HAVE_OPENSSL_STACK": "OPENSSL_STACK *x = NULL; (void)x;",
+    "LWS_HAVE_SSL_CTX_set1_groups_list": 'SSL_CTX *ctx = NULL; SSL_CTX_set1_groups_list(ctx, "prime256v1");',
+    "LWS_HAVE_SSL_EXTRA_CHAIN_CERTS": "STACK_OF(X509) *c = NULL; SSL_CTX *ctx = NULL; SSL_CTX_get_extra_chain_certs_only(ctx, &c);",
+    "LWS_HAVE_SSL_set_tlsext_host_name": 'SSL *ssl = NULL; SSL_set_tlsext_host_name(ssl, "hello");',
+}
+
+autoconf(
+    name = "lws_config_tls_checks",
+    cc_deps = [
+        "@openssl//:crypto",
+        "@openssl//:ssl",
+    ],
+    checks = [
+        checks.AC_DEFINE("LWS_WITH_TLS"),
+        checks.AC_DEFINE("LWS_OPENSSL_SUPPORT"),
+        checks.AC_DEFINE("LWS_WITH_TCP_TLS"),
+        checks.AC_DEFINE("LWS_WITH_TLS_SESSIONS"),
+        checks.AC_DEFINE("LWS_WITH_GENCRYPTO"),
+        checks.AC_DEFINE("LWS_WITH_HTTP_DIGEST_AUTH"),
+        checks.AC_DEFINE(
+            "LWS_OPENSSL_CLIENT_CERTS",
+            value = '"../share"',
+        ),
+        checks.AC_CHECK_HEADER(
+            "openssl/ecdh.h",
+            define = "LWS_HAVE_OPENSSL_ECDH_H",
+        ),
+    ] + [
+        checks.AC_CHECK_FUNC(
+            func,
+            define = define,
+        )
+        for func, define in OPENSSL_FUNCS.items()
+    ] + [
+        checks.AC_TRY_LINK(
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <openssl/evp.h>",
+                    "#include <openssl/rsa.h>",
+                    "#include <openssl/ssl.h>",
+                ],
+                body,
+            ),
+            define = define,
+        )
+        for define, body in OPENSSL_PROGRAMS.items()
+    ] + [
+        checks.AC_CHECK_FUNC(
+            "SSL_CTX_set_keylog_callback",
+            name = "lws_cv_tls_keylog",
+            define = "LWS_WITH_TLS_KEYLOG",
+        ),
+    ],
+)
+
+###############################################################################
+# Generated configuration headers (from CMake templates via autoconf)
+###############################################################################
+
+autoconf_hdr(
+    name = "gen_lws_config_h",
+    out = "include/lws_config.h",
+    substitutions = {
+        "${LWS_ABSOLUTE_INSTALL_FONTS_DIR}": "/usr/local/share/libwebsockets/fonts",
+        "${LWS_ABSOLUTE_INSTALL_LIBDIR}": "/usr/local/lib",
+        "${LWS_INSTALL_PLUGIN_DIR}": "/usr/local/share/libwebsockets-test-server/plugins",
+        "${CMAKE_INSTALL_PREFIX}/share": "/usr/local/share",
+        "${LWS_LIBRARY_VERSION_MAJOR}": "5",
+        "${LWS_LIBRARY_VERSION_MINOR}": "1",
+        "${LWS_LIBRARY_VERSION_PATCH_ELABORATED}": "0",
+        "${LWS_LIBRARY_VERSION_PATCH}": "0",
+        "${LWS_LOGGING_BITFIELD_CLEAR}": "0",
+        "${LWS_LOGGING_BITFIELD_SET}": "0",
+        "${LWS_MAX_SMP}": "1",
+        "${PROJECT_SOURCE_DIR}": ".",
+    },
+    template = ":gen_lws_config_h_in",
+    deps = [":lws_config_checks"] + select({
+        ":tls_enabled": [":lws_config_tls_checks"],
+        "//conditions:default": [],
+    }),
+)
+
+autoconf_hdr(
+    name = "gen_lws_config_private_h",
+    out = "lib/lws_config_private.h",
+    template = ":gen_lws_config_private_h_in",
+    deps = [":lws_config_checks"],
+)
+
+###############################################################################
+# Source file lists
+###############################################################################
+
+CORE_SRCS = [
+    "lib/core/adapt.c",
+    "lib/core/alloc.c",
+    "lib/core/buflist.c",
+    "lib/core/context.c",
+    "lib/core/flow.c",
+    "lib/core/fragbuf.c",
+    "lib/core/libwebsockets.c",
+    "lib/core/logs.c",
+    "lib/core/lws_dll2.c",
+    "lib/core/lws_map.c",
+    "lib/core/region.c",
+    "lib/core/vfs.c",
+]
+
+CORE_NET_SRCS = [
+    "lib/core-net/address.c",
+    "lib/core-net/async-ipc.c",
+    "lib/core-net/async-queue.c",
+    "lib/core-net/client/client.c",
+    "lib/core-net/proxy-v2.c",
+    "lib/core-net/roles.c",
+    "lib/core-net/sorted-usec-list.c",
+    "lib/core-net/stub.c",
+    "lib/core-net/txpacer.c",
+    "lib/core-net/wol.c",
+    "lib/core-net/wsi-timeout.c",
+]
+
+SANSIO_SRCS = [
+    "lib/sansio/client-connect4.c",
+    "lib/sansio/close.c",
+    "lib/sansio/dummy-callback.c",
+    "lib/sansio/h1/ops-h1.c",
+    "lib/sansio/h2/hpack.c",
+    "lib/sansio/h2/http2.c",
+    "lib/sansio/h2/ops-h2.c",
+    "lib/sansio/http/client/altsvc.c",
+    "lib/sansio/http/client/client-http.c",
+    "lib/sansio/http/cookie.c",
+    "lib/sansio/http/date.c",
+    "lib/sansio/http/header.c",
+    "lib/sansio/http/parsers.c",
+    "lib/sansio/http/server/lws-spa.c",
+    "lib/sansio/http/server/server.c",
+    "lib/sansio/output.c",
+    "lib/sansio/raw-skt/ops-raw-skt.c",
+    "lib/sansio/state.c",
+    "lib/sansio/vhost.c",
+    "lib/sansio/ws/client-parser-ws.c",
+    "lib/sansio/ws/client-ws.c",
+    "lib/sansio/ws/ops-ws.c",
+    "lib/sansio/ws/server-ws.c",
+    "lib/sansio/wsi-state.c",
+    "lib/sansio/wsi.c",
+]
+
+IO_SRCS = [
+    "lib/io/adopt.c",
+    "lib/io/client/conmon.c",
+    "lib/io/client/connect.c",
+    "lib/io/client/connect2.c",
+    "lib/io/client/connect3.c",
+    "lib/io/client/sort-dns.c",
+    "lib/io/client/transport.c",
+    "lib/io/lejp-conf.c",
+    "lib/io/listen/ops-listen.c",
+    "lib/io/network.c",
+    "lib/io/output.c",
+    "lib/io/peer-stack.c",
+    "lib/io/pipe/ops-pipe.c",
+    "lib/io/pollfd.c",
+    "lib/io/raw-file/ops-raw-file.c",
+    "lib/io/roles.c",
+    "lib/io/service.c",
+    "lib/io/sorted-usec-list.c",
+    "lib/io/vhost.c",
+]
+
+EVENT_LIB_SRCS = [
+    "lib/event-libs/poll/poll.c",
+]
+
+MISC_SRCS = [
+    "lib/misc/base64-decode.c",
+    "lib/misc/cache-ttl/blob.c",
+    "lib/misc/cache-ttl/file.c",
+    "lib/misc/cache-ttl/heap.c",
+    "lib/misc/cache-ttl/lws-cache-ttl.c",
+    "lib/misc/dir-notify/dir-notify.c",
+    "lib/misc/dir.c",
+    "lib/misc/diskcache.c",
+    "lib/misc/dlo/dlo-font-mcufont.c",
+    "lib/misc/dlo/dlo-gif.c",
+    "lib/misc/dlo/dlo-hit.c",
+    "lib/misc/dlo/dlo-jpeg.c",
+    "lib/misc/dlo/dlo-lhp.c",
+    "lib/misc/dlo/dlo-png.c",
+    "lib/misc/dlo/dlo-rect.c",
+    "lib/misc/dlo/dlo-ss.c",
+    "lib/misc/dlo/dlo-svg.c",
+    "lib/misc/dlo/dlo-text.c",
+    "lib/misc/dlo/dlo.c",
+    "lib/misc/gif.c",
+    "lib/misc/hl-c.c",
+    "lib/misc/hl-diff.c",
+    "lib/misc/hl-html.c",
+    "lib/misc/hl.c",
+    "lib/misc/jpeg.c",
+    "lib/misc/jrpc/jrpc.c",
+    "lib/misc/lejp.c",
+    "lib/misc/lhp-ss.c",
+    "lib/misc/lhp.c",
+    "lib/misc/lws-crc32.c",
+    "lib/misc/lws-ring.c",
+    "lib/misc/lwsac/cached-file.c",
+    "lib/misc/lwsac/lwsac.c",
+    "lib/misc/md-html.c",
+    "lib/misc/md.c",
+    "lib/misc/prng.c",
+    "lib/misc/sha-1.c",
+    "lib/misc/svg-raster.c",
+    "lib/misc/svg.c",
+    "lib/misc/upng-gzip.c",
+    "lib/misc/upng.c",
+]
+
+SYSTEM_SRCS = [
+    "lib/system/async-dns/async-dns-direct.c",
+    "lib/system/async-dns/async-dns-parse.c",
+    "lib/system/async-dns/async-dns.c",
+    "lib/system/policy.c",
+    "lib/system/smd/smd.c",
+    "lib/system/stdin.c",
+    "lib/system/sysinfo/sysinfo.c",
+    "lib/system/system.c",
+]
+
+PLAT_UNIX_SRCS = [
+    "lib/plat/unix/unix-caps.c",
+    "lib/plat/unix/unix-fds.c",
+    "lib/plat/unix/unix-file.c",
+    "lib/plat/unix/unix-init.c",
+    "lib/plat/unix/unix-misc.c",
+    "lib/plat/unix/unix-pipe.c",
+    "lib/plat/unix/unix-resolv.c",
+    "lib/plat/unix/unix-service.c",
+    "lib/plat/unix/unix-sockets.c",
+    "lib/plat/unix/unix-spawn-tree.c",
+    "lib/plat/unix/unix-spawn.c",
+    "lib/plat/unix/unix-sysinfo.c",
+]
+
+SECURE_STREAMS_SRCS = [
+    "lib/secure-streams/policy-common.c",
+    "lib/secure-streams/policy-json.c",
+    "lib/secure-streams/protocols/ss-h1.c",
+    "lib/secure-streams/protocols/ss-h2.c",
+    "lib/secure-streams/protocols/ss-raw.c",
+    "lib/secure-streams/protocols/ss-ws.c",
+    "lib/secure-streams/secure-streams.c",
+    "lib/secure-streams/system/captive-portal-detect/captive-portal-detect.c",
+    "lib/secure-streams/system/fetch-policy/fetch-policy.c",
+]
+
+LINUX_ONLY_SRCS = [
+    "lib/io/netlink/ops-netlink.c",
+    "lib/io/route.c",
+]
+
+MACOS_ONLY_SRCS = [
+    "lib/plat/unix/apple/apple-resolv.c",
+]
+
+TLS_OPENSSL_SRCS = [
+    "lib/tls/chacha.c",
+    "lib/tls/lws-genchacha.c",
+    "lib/tls/lws-gencrypto-common.c",
+    "lib/tls/lws-genec-common.c",
+    "lib/tls/openssl/lws-genaes.c",
+    "lib/tls/openssl/lws-gencrypto.c",
+    "lib/tls/openssl/lws-genec.c",
+    "lib/tls/openssl/lws-genhash.c",
+    "lib/tls/openssl/lws-genrsa.c",
+    "lib/tls/openssl/openssl-client.c",
+    "lib/tls/openssl/openssl-server.c",
+    "lib/tls/openssl/openssl-session.c",
+    "lib/tls/openssl/openssl-ssl.c",
+    "lib/tls/openssl/openssl-tls.c",
+    "lib/tls/openssl/openssl-x509.c",
+    "lib/tls/poly1305.c",
+    "lib/tls/tls-cert-watch.c",
+    "lib/tls/tls-client.c",
+    "lib/tls/tls-network.c",
+    "lib/tls/tls-server.c",
+    "lib/tls/tls-sessions.c",
+    "lib/tls/tls.c",
+]
+
+###############################################################################
+# Compiler options
+###############################################################################
+
+COMMON_COPTS = [
+    "-w",
+    "-Werror=implicit-function-declaration",
+]
+
+COMMON_DEFINES = [
+    "_GNU_SOURCE",
+    "LWS_BUILDING_STATIC",
+]
+
+COMMON_INCLUDES = [
+    "include",
+    "lib",
+    "lib/core",
+    "lib/core-net",
+    "lib/event-libs",
+    "lib/event-libs/poll",
+    "lib/io",
+    "lib/io/listen",
+    "lib/io/raw-file",
+    "lib/media",
+    "lib/misc",
+    "lib/plat/unix",
+    "lib/sansio",
+    "lib/sansio/h1",
+    "lib/sansio/h2",
+    "lib/sansio/http",
+    "lib/sansio/http/compression",
+    "lib/sansio/raw-skt",
+    "lib/sansio/ws",
+    "lib/secure-streams",
+    "lib/secure-streams/serialized/client",
+    "lib/system",
+    "lib/system/async-dns",
+    "lib/system/dnssec-crypto",
+    "lib/system/metrics",
+    "lib/system/smd",
+    "lib/system/sysinfo",
+    "lib/tls",
+]
+
+###############################################################################
+# Main library
+###############################################################################
+
+# Upstream compiles lib/sansio with LWS_SANSIO_CHECK, the rest without. Both halves call
+# each other, so they stay in one library and the define comes from a wrapper per source.
+[
+    write_file(
+        name = "gen_" + src,
+        out = "sansio_check/" + src,
+        content = [
+            "#define LWS_SANSIO_CHECK",
+            '#include "{}"'.format(src),
+            "",
+        ],
+    )
+    for src in SANSIO_SRCS
+]
+
+cc_library(
+    name = "websockets",
+    srcs = CORE_SRCS +
+           CORE_NET_SRCS +
+           ["sansio_check/" + src for src in SANSIO_SRCS] +
+           IO_SRCS +
+           EVENT_LIB_SRCS +
+           MISC_SRCS +
+           SYSTEM_SRCS +
+           PLAT_UNIX_SRCS +
+           SECURE_STREAMS_SRCS + glob([
+               "lib/**/*.h",
+           ]) + [
+               ":gen_lws_config_private_h",
+           ] + select({
+               "@platforms//os:linux": LINUX_ONLY_SRCS,
+               "@platforms//os:macos": MACOS_ONLY_SRCS,
+               "//conditions:default": [],
+           }) +
+           select({
+               ":tls_enabled": TLS_OPENSSL_SRCS,
+               "//conditions:default": [],
+           }),
+    hdrs = glob([
+        "include/*.h",
+        "include/libwebsockets/*.h",
+    ]) + [":gen_lws_config_h"],
+    copts = COMMON_COPTS + select({
+        "@platforms//os:linux": ["-pthread"],
+        "@platforms//os:macos": [
+            "-pthread",
+            "-Wno-error=unused-command-line-argument",
+        ],
+        "//conditions:default": [],
+    }),
+    includes = COMMON_INCLUDES,
+    linkopts = select({
+        "@platforms//os:macos": [
+            "-framework CoreFoundation",
+            "-framework SystemConfiguration",
+        ],
+        "//conditions:default": [
+            "-lm",
+            "-ldl",
+            "-lpthread",
+        ],
+    }),
+    local_defines = COMMON_DEFINES,
+    textual_hdrs = SANSIO_SRCS,
+    visibility = ["//visibility:public"],
+    deps = select({
+        ":tls_enabled": [
+            "@openssl//:crypto",
+            "@openssl//:ssl",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+alias(
+    name = "libwebsockets",
+    actual = ":websockets",
+    visibility = ["//visibility:public"],
+)
+
+###############################################################################
+# Test targets
+###############################################################################
+
+cc_test(
+    name = "test_lejp",
+    srcs = ["test_lejp.c"],
+    copts = COMMON_COPTS,
+    local_defines = ["LWS_BUILDING_STATIC"],
+    deps = [":websockets"],
+)
+
+cc_test(
+    name = "test_tls_client",
+    srcs = ["test_tls_client.c"],
+    copts = COMMON_COPTS,
+    local_defines = ["LWS_BUILDING_STATIC"],
+    target_compatible_with = select({
+        ":tls_enabled": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":websockets",
+        "@openssl//:crypto",
+    ],
+)

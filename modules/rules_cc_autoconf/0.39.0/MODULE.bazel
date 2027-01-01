@@ -1,0 +1,87 @@
+"""rules_cc_autoconf"""
+
+module(
+    name = "rules_cc_autoconf",
+    version = "0.39.0",
+    bazel_compatibility = [">=7.4.0"],
+)
+
+bazel_dep(name = "rules_cc", version = "0.2.9")
+bazel_dep(name = "platforms", version = "1.0.0")
+bazel_dep(name = "bazel_features", version = "1.47.1")
+bazel_dep(name = "bazel_skylib", version = "1.8.2")
+bazel_dep(name = "nlohmann_json", version = "3.12.0.bcr.1")
+
+bazel_dep(name = "m4", version = "1.4.21.bcr.8", dev_dependency = True)
+bazel_dep(name = "rules_perl", version = "2.1.0", dev_dependency = True)
+bazel_dep(name = "rules_rust", version = "0.75.0", dev_dependency = True)
+bazel_dep(name = "rules_rust_mdbook", version = "0.75.0", dev_dependency = True)
+bazel_dep(name = "rules_shell", version = "0.10.0", dev_dependency = True)
+bazel_dep(name = "buildifier_prebuilt", version = "10.1.0", dev_dependency = True)
+bazel_dep(name = "stardoc", version = "0.8.0", dev_dependency = True)
+
+# Temporary compatibility patches for actions used by the development tools.
+single_version_override(
+    module_name = "protobuf",
+    patch_strip = 1,
+    patches = ["//tools/patches:protobuf-auto-exec-groups.patch"],
+    version = "33.4",
+)
+
+register_toolchains(
+    "//gnulib/toolchain",
+)
+
+register_toolchains(
+    "//autoconf/tests/gnu:autotools_toolchain",
+    dev_dependency = True,
+)
+
+gnulib = use_extension("//gnulib/tests:deps.bzl", "gnulib", dev_dependency = True)
+use_repo(
+    gnulib,
+    "gnulib",
+)
+
+autotools = use_extension("//autoconf/tests/gnu:deps.bzl", "autotools", dev_dependency = True)
+use_repo(
+    autotools,
+    "autoconf",
+    "automake",
+)
+
+# Host compiler/SDK identity, so toolchain upgrades invalidate cached
+# conformance results (`local_config_cc` alone does not change with the SDK).
+host_cc_fingerprint = use_repo_rule("//autoconf/tests/gnu:host_fingerprint.bzl", "host_cc_fingerprint")
+
+host_cc_fingerprint(
+    name = "host_cc_fingerprint",
+    dev_dependency = True,
+)
+
+# Source archives converted by the converter's golden tests.
+convert_test_sources = use_extension("//tools/convert:deps.bzl", "convert_test_sources", dev_dependency = True)
+use_repo(convert_test_sources, "gzip_src")
+
+# The Rust the converter (`//tools/convert`) is built with, and its crates, locked
+# by `Cargo.lock` and `cargo-bazel-lock.json` beside its `Cargo.toml`; repin with
+# `CARGO_BAZEL_REPIN=1 bazel build //tools/convert/...` after changing Cargo.toml.
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust", dev_dependency = True)
+rust.toolchain(
+    edition = "2024",
+)
+use_repo(rust, "rust_toolchains")
+
+register_toolchains(
+    "@rust_toolchains//:all",
+    dev_dependency = True,
+)
+
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", dev_dependency = True)
+crate.from_cargo(
+    name = "crates",
+    cargo_lockfile = "//tools/convert:Cargo.lock",
+    lockfile = "//tools/convert:cargo-bazel-lock.json",
+    manifests = ["//tools/convert:Cargo.toml"],
+)
+use_repo(crate, "crates")

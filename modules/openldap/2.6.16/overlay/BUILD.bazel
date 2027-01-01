@@ -1,0 +1,1454 @@
+load("@bazel_skylib//lib:selects.bzl", "selects")
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc_autoconf//autoconf:autoconf.bzl", "autoconf")
+load("@rules_cc_autoconf//autoconf:autoconf_package_info.bzl", "autoconf_package_info")
+load("@rules_cc_autoconf//autoconf:checks.bzl", "checks", "macros", "utils")
+
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:OLDAP-2.8",
+    text = "LICENSE",
+    visibility = ["//visibility:public"],
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = purl.bazel(
+        module_name(),
+        module_version(),
+    ),
+    visibility = ["//visibility:public"],
+)
+
+# --with-tls. configure's other values: auto and yes resolve to openssl where OpenSSL is found; gnutls
+# has no registry module.
+string_flag(
+    name = "tls",
+    build_setting_default = "openssl",
+    values = [
+        "no",
+        "openssl",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "lber",
+    actual = "//libraries/liblber:lber",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "openldap",
+    actual = "//libraries/libldap:ldap",
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "tls_openssl",
+    flag_values = {":tls": "openssl"},
+    visibility = ["//libraries/libldap:__pkg__"],
+)
+
+# MinGW: a GNU-style compiler driver targeting Windows, whose linker takes -l<name> where MSVC's
+# takes <name>.lib.
+selects.config_setting_group(
+    name = "mingw",
+    match_any = [
+        ":windows_clang",
+        ":windows_gcc",
+        ":windows_mingw_gcc",
+    ],
+    visibility = [
+        "//libraries/liblber:__pkg__",
+        "//libraries/liblutil:__pkg__",
+    ],
+)
+
+[
+    config_setting(
+        name = "windows_" + compiler.replace("-", "_"),
+        constraint_values = ["@platforms//os:windows"],
+        flag_values = {"@rules_cc//cc/compiler:compiler": compiler},
+    )
+    for compiler in [
+        "clang",
+        "gcc",
+        "mingw-gcc",
+    ]
+]
+
+autoconf_package_info(
+    name = "package_info",
+    package_name = "OpenLDAP",
+    aliases = {
+        "OPENLDAP_PACKAGE": "PACKAGE_NAME",
+        "OPENLDAP_VERSION": "PACKAGE_VERSION",
+    },
+    module_bazel = "MODULE.bazel",
+    strip_bcr_version = True,
+)
+
+# build/version.var's ol_major, ol_minor and ol_patch.
+_VERSION = module_version().split(".bcr.")[0].split(".")
+
+# Probes test the names they take through compile_defines with #if where configure's programs use
+# #ifdef: rules_cc_autoconf passes a failed probe to compile_defines as `#define NAME 0`, where
+# autoconf leaves the name undefined. #if reads both as false, provided each such check defines a
+# number.
+_SOCKET_INCLUDES = [
+    utils.AC_INCLUDES_DEFAULT,
+    "#if HAVE_SYS_SOCKET_H",
+    "#include <sys/socket.h>",
+    "#endif",
+]
+
+# configure's POSIX threads link: pthread.h, a known API revision and pthread_create linking.
+# Everything configure runs with $ol_link_threads = posix requires it.
+_POSIX_THREADS = [
+    "HAVE_PTHREADS",
+    "ol_cv_pthread_create",
+]
+
+_PTHREAD_LIBRARIES = [
+    "pthread",
+    "c_r",
+    "pthreads",
+]
+
+_THREAD_FUNCS = [
+    "thr_yield",
+    "pthread_kill",
+    "pthread_setconcurrency",
+    "pthread_getconcurrency",
+    "thr_setconcurrency",
+    "thr_getconcurrency",
+    "pthread_kill_other_threads_np",
+]
+
+_PTHREAD_RWLOCK_DESTROY_PROGRAM = utils.AC_LANG_PROGRAM(
+    [
+        "#include <pthread.h>",
+        "pthread_rwlock_t rwlock;",
+    ],
+    "pthread_rwlock_destroy(&rwlock);",
+)
+
+_NETDB_INCLUDES = [
+    "#include <sys/types.h>",
+    "#include <sys/socket.h>",
+    "#include <netinet/in.h>",
+    "#include <netdb.h>",
+    "#define BUFSIZE (sizeof(struct hostent)+10)",
+]
+
+# In configure.ac's order. Only the macros a client-side source reads are translated; the rest of
+# portable.hin, and every check whose answer only they need, is left out. Optional libraries are not
+# probed (Cyrus SASL, libfetch, GNU Pth, Solaris LWP): a probe would find whatever the host has
+# installed, and the build would not link it.
+autoconf(
+    name = "configure",
+    checks = [
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_msvc",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#ifndef _MSC_VER",
+                    "#error not MSVC",
+                    "#endif",
+                ],
+                "",
+            ),
+        ),
+        # configure matches the host triplet against *mingw32*.
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_mingw32",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#ifndef __MINGW32__",
+                    "#error not MinGW",
+                    "#endif",
+                ],
+                "",
+            ),
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_cpp_ebcdic",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#if !('M' == 0xd4)",
+                    "#error ASCII",
+                    "#endif",
+                ],
+                "",
+            ),
+            define = "HAVE_EBCDIC",
+        ),
+        # OL_HEADER_STDC: its run test of <ctype.h> can't run here, and ISO C requires what it checks.
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_header_stdc",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <stdlib.h>",
+                    "#include <stdarg.h>",
+                    "#include <string.h>",
+                    "#include <float.h>",
+                ],
+                [
+                    "void *p = memchr(\"\", 0, 0);",
+                    "free(p);",
+                ],
+            ),
+            define = "STDC_HEADERS",
+        ),
+        # AC_HEADER_DIRENT: the first of the four headers that defines DIR.
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_header_dirent_dirent_h",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <sys/types.h>",
+                    "#include <dirent.h>",
+                ],
+                "if ((DIR *) 0) return 0;",
+            ),
+            define = "HAVE_DIRENT_H",
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_header_dirent_sys_ndir_h",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <sys/types.h>",
+                    "#include <sys/ndir.h>",
+                ],
+                "if ((DIR *) 0) return 0;",
+            ),
+            define = "HAVE_SYS_NDIR_H",
+            requires = ["!ac_cv_header_dirent_dirent_h"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_header_dirent_sys_dir_h",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <sys/types.h>",
+                    "#include <sys/dir.h>",
+                ],
+                "if ((DIR *) 0) return 0;",
+            ),
+            define = "HAVE_SYS_DIR_H",
+            requires = [
+                "!ac_cv_header_dirent_dirent_h",
+                "!ac_cv_header_dirent_sys_ndir_h",
+            ],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_header_dirent_ndir_h",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <sys/types.h>",
+                    "#include <ndir.h>",
+                ],
+                "if ((DIR *) 0) return 0;",
+            ),
+            define = "HAVE_NDIR_H",
+            requires = [
+                "!ac_cv_header_dirent_dirent_h",
+                "!ac_cv_header_dirent_sys_ndir_h",
+                "!ac_cv_header_dirent_sys_dir_h",
+            ],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_header_sys_wait_h",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <sys/types.h>",
+                    "#include <sys/wait.h>",
+                    "#ifndef WEXITSTATUS",
+                    "# define WEXITSTATUS(stat_val) ((unsigned int) (stat_val) >> 8)",
+                    "#endif",
+                    "#ifndef WIFEXITED",
+                    "# define WIFEXITED(stat_val) (((stat_val) & 255) == 0)",
+                    "#endif",
+                ],
+                [
+                    "int s;",
+                    "wait (&s);",
+                    "s = WIFEXITED (s) ? WEXITSTATUS (s) : 1;",
+                ],
+            ),
+            define = "HAVE_SYS_WAIT_H",
+        ),
+    ] + macros.AC_CHECK_HEADERS(
+        [
+            "arpa/inet.h",
+            "arpa/nameser.h",
+            "assert.h",
+            "bits/types.h",
+            "conio.h",
+            "crypt.h",
+            "errno.h",
+            "fcntl.h",
+            "getopt.h",
+            "grp.h",
+            "io.h",
+            "limits.h",
+            "malloc.h",
+            "memory.h",
+            "psap.h",
+            "pwd.h",
+            "process.h",
+            "sgtty.h",
+            "shadow.h",
+            "stddef.h",
+            "string.h",
+            "strings.h",
+            "sysexits.h",
+            "sys/file.h",
+            "sys/filio.h",
+            "sys/errno.h",
+            "sys/ioctl.h",
+            "sys/param.h",
+            "sys/select.h",
+            "sys/socket.h",
+            "sys/stat.h",
+            "sys/syslog.h",
+            "sys/time.h",
+            "sys/types.h",
+            "sys/uio.h",
+            "syslog.h",
+            "termios.h",
+            "unistd.h",
+        ],
+        includes = [utils.AC_INCLUDES_DEFAULT],
+    ) + [
+        checks.AC_CHECK_HEADER(
+            "winsock.h",
+            includes = [utils.AC_INCLUDES_DEFAULT],
+            requires = ["ac_cv_mingw32 || ol_cv_msvc"],
+        ),
+    ] + macros.AC_CHECK_HEADERS(
+        ["resolv.h"],
+        includes = [
+            utils.AC_INCLUDES_DEFAULT,
+            "#include <netinet/in.h>",
+        ],
+    ) + macros.AC_CHECK_HEADERS(
+        ["netinet/tcp.h"],
+        includes = [
+            utils.AC_INCLUDES_DEFAULT,
+            "#include <netinet/in.h>",
+        ],
+    ) + macros.AC_CHECK_HEADERS(
+        ["sys/ucred.h"],
+        compile_defines = ["HAVE_SYS_PARAM_H"],
+        includes = [
+            utils.AC_INCLUDES_DEFAULT,
+            "#if HAVE_SYS_PARAM_H\n#include <sys/param.h>\n#endif",
+        ],
+    ) + macros.AC_CHECK_FUNCS([
+        "sigaction",
+        "sigset",
+        "fmemopen",
+    ]) + [
+        # MSVC skips the search: configure presets the answer and adds no library.
+        checks.AC_SEARCH_LIBS(
+            "socket",
+            [
+                "ws2_32",
+                "wsock32",
+            ],
+            name = "ol_cv_winsock",
+            code = utils.AC_LANG_PROGRAM(
+                ["#include <winsock.h>"],
+                [
+                    "socket(0,0,0);",
+                    "select(0,NULL,NULL,NULL,NULL);",
+                    "closesocket(0);",
+                    "gethostname(NULL,0);",
+                ],
+            ),
+            requires = [
+                "ac_cv_header_winsock_h",
+                "!ol_cv_msvc",
+            ],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_WINSOCK",
+            requires = [
+                "ac_cv_header_winsock_h",
+                "ol_cv_msvc || ol_cv_winsock",
+            ],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_WINSOCK2",
+            requires = [
+                "ac_cv_header_winsock_h",
+                "ol_cv_msvc || ol_cv_winsock==-lws2_32",
+            ],
+        ),
+    ] + macros.AC_CHECK_FUNCS(["poll"]) + macros.AC_CHECK_HEADERS(
+        [
+            "poll.h",
+            "sys/poll.h",
+        ],
+        includes = [utils.AC_INCLUDES_DEFAULT],
+        requires = ["HAVE_POLL"],
+    ) + macros.AC_CHECK_FUNCS([
+        "strerror",
+        "strerror_r",
+    ]) + [
+        # OL_NONPOSIX_STRERROR_R. Where <string.h> doesn't declare strerror_r, configure's run test
+        # decides; it can't run here, so the answer is configure's cross-compiling one, no.
+        checks.AC_CHECK_DECL(
+            "strerror_r",
+            includes = ["#include <string.h>"],
+            requires = ["HAVE_STRERROR_R"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_nonposix_strerror_r",
+            code = utils.AC_LANG_PROGRAM(
+                ["#include <string.h>"],
+                [
+                    "char buf[100];",
+                    "char x = *strerror_r (0, buf, sizeof buf);",
+                    "char *p = strerror_r (0, buf, sizeof buf);",
+                ],
+            ),
+            define = "HAVE_NONPOSIX_STRERROR_R",
+            requires = ["ac_cv_have_decl_strerror_r"],
+        ),
+        checks.AC_TRY_LINK(
+            name = "ol_cv_have_sys_errlist",
+            code = utils.AC_LANG_PROGRAM(
+                ["#include <errno.h>"],
+                "char *c = (char *) *sys_errlist;",
+            ),
+            define = "HAVE_SYS_ERRLIST",
+            requires = ["!HAVE_STRERROR_R && !HAVE_STRERROR"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_dcl_sys_errlist",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <stdio.h>",
+                    "#include <sys/types.h>",
+                    "#include <errno.h>",
+                    "#ifdef _WIN32",
+                    "#include <stdlib.h>",
+                    "#endif",
+                ],
+                "char *c = (char *) *sys_errlist;",
+            ),
+            requires = ["HAVE_SYS_ERRLIST"],
+        ),
+        checks.AC_DEFINE(
+            "DECL_SYS_ERRLIST",
+            requires = [
+                "HAVE_SYS_ERRLIST",
+                "!ol_cv_dcl_sys_errlist",
+            ],
+        ),
+        # configure links uuid_to_str() and uuid_create(), or uuid_generate() and
+        # uuid_unparse_lower(), in libc or -luuid. libuuid isn't a dependency of this module, so
+        # only libc's count.
+        checks.AC_CHECK_HEADER(
+            "sys/uuid.h",
+            includes = [utils.AC_INCLUDES_DEFAULT],
+        ),
+        checks.AC_CHECK_FUNC(
+            "uuid_to_str",
+            requires = ["ac_cv_header_sys_uuid_h"],
+        ),
+        checks.AC_CHECK_FUNC(
+            "uuid_create",
+            requires = ["ac_cv_header_sys_uuid_h"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_UUID_TO_STR",
+            requires = [
+                "ac_cv_func_uuid_to_str",
+                "ac_cv_func_uuid_create",
+            ],
+        ),
+        checks.AC_CHECK_HEADER(
+            "uuid/uuid.h",
+            includes = [utils.AC_INCLUDES_DEFAULT],
+            requires = ["!HAVE_UUID_TO_STR"],
+        ),
+        checks.AC_CHECK_FUNC(
+            "uuid_generate",
+            requires = ["ac_cv_header_uuid_uuid_h"],
+        ),
+        checks.AC_CHECK_FUNC(
+            "uuid_unparse_lower",
+            requires = ["ac_cv_header_uuid_uuid_h"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_UUID_GENERATE",
+            requires = [
+                "ac_cv_func_uuid_generate",
+                "ac_cv_func_uuid_unparse_lower",
+            ],
+        ),
+        # OL_RESOLVER_LINK (build/openldap.m4). Its program includes each header under the header's
+        # HAVE_ macro; this search can't take them, so it requires all three.
+        checks.AC_SEARCH_LIBS(
+            "res_query",
+            [
+                "resolv",
+                "bind",
+            ],
+            name = "ol_cv_lib_resolver",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <sys/types.h>",
+                    "#include <netinet/in.h>",
+                    "#include <arpa/nameser.h>",
+                    "#include <resolv.h>",
+                ],
+                [
+                    "{",
+                    "\tint len, status;",
+                    "\tchar *request = NULL;",
+                    "\tunsigned char reply[64*1024];",
+                    "\tunsigned char host[64*1024];",
+                    "\tunsigned char *p;",
+                    "",
+                    "#ifdef NS_HFIXEDSZ",
+                    "\t/* Bind 8/9 interface */",
+                    "\tlen = res_query(request, ns_c_in, ns_t_srv, reply, sizeof(reply));",
+                    "#else",
+                    "\t/* Bind 4 interface */",
+                    "# ifndef T_SRV",
+                    "#  define T_SRV 33",
+                    "# endif",
+                    "\tlen = res_query(request, C_IN, T_SRV, reply, sizeof(reply));",
+                    "#endif",
+                    "\tp = reply;",
+                    "#ifdef NS_HFIXEDSZ",
+                    "\t/* Bind 8/9 interface */",
+                    "\tp += NS_HFIXEDSZ;",
+                    "#elif defined(HFIXEDSZ)",
+                    "\t/* Bind 4 interface w/ HFIXEDSZ */",
+                    "\tp += HFIXEDSZ;",
+                    "#else",
+                    "\t/* Bind 4 interface w/o HFIXEDSZ */",
+                    "\tp += sizeof(HEADER);",
+                    "#endif",
+                    "\tstatus = dn_expand( reply, reply+len, p, host, sizeof(host));",
+                    "}",
+                ],
+            ),
+            requires = [
+                "HAVE_ARPA_NAMESER_H",
+                "HAVE_RESOLV_H",
+                "HAVE_SYS_TYPES_H",
+            ],
+            subst = "LIBS",
+        ),
+        checks.AC_DEFINE(
+            "HAVE_RES_QUERY",
+            requires = ["ol_cv_lib_resolver"],
+        ),
+    ] + macros.AC_CHECK_FUNCS(["hstrerror"]) + [
+        # After the winsock search configure links every probe with the library it found;
+        # these four are the <ws2tcpip.h> functions whose HAVE_ macros a client-side source reads.
+        checks.AC_CHECK_FUNC(func)
+        for func in [
+            "getaddrinfo",
+            "getnameinfo",
+            "gai_strerror",
+            "inet_ntop",
+        ]
+    ] + [
+        checks.AC_CHECK_LIB(
+            "ws2_32",
+            func,
+            define = "ac_cv_lib_ws2_32_" + func,
+            requires = ["ol_cv_winsock==-lws2_32"],
+        )
+        for func in [
+            "getaddrinfo",
+            "getnameinfo",
+            "gai_strerror",
+            "inet_ntop",
+        ]
+    ] + [
+        checks.AC_DEFINE(
+            "HAVE_GETADDRINFO",
+            requires = ["ac_cv_func_getaddrinfo || ac_cv_lib_ws2_32_getaddrinfo"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_GETNAMEINFO",
+            requires = ["ac_cv_func_getnameinfo || ac_cv_lib_ws2_32_getnameinfo"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_GAI_STRERROR",
+            requires = ["ac_cv_func_gai_strerror || ac_cv_lib_ws2_32_gai_strerror"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_INET_NTOP",
+            requires = ["ac_cv_func_inet_ntop || ac_cv_lib_ws2_32_inet_ntop"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_inet6_addrstrlen",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <netinet/in.h>",
+                    "#ifndef INET6_ADDRSTRLEN",
+                    "#error no INET6_ADDRSTRLEN",
+                    "#endif",
+                ],
+                "",
+            ),
+            requires = [
+                "HAVE_GETADDRINFO",
+                "HAVE_INET_NTOP",
+            ],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_struct_sockaddr_storage",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <sys/types.h>",
+                    "#include <sys/socket.h>",
+                ],
+                "struct sockaddr_storage ss;",
+            ),
+            requires = [
+                "HAVE_GETADDRINFO",
+                "HAVE_INET_NTOP",
+            ],
+        ),
+        checks.AC_DEFINE(
+            "LDAP_PF_INET6",
+            requires = [
+                "ol_cv_inet6_addrstrlen",
+                "ol_cv_struct_sockaddr_storage",
+            ],
+        ),
+        checks.AC_CHECK_HEADER(
+            "sys/un.h",
+            define = "HAVE_SYS_UN_H",
+            includes = [utils.AC_INCLUDES_DEFAULT],
+        ),
+        checks.AC_DEFINE(
+            "LDAP_PF_LOCAL",
+            requires = ["HAVE_SYS_UN_H"],
+        ),
+    ] + select({
+        # --with-tls=openssl. OpenSSL is a dependency in the build graph, so configure's results for
+        # it are stated rather than probed.
+        ":tls_openssl": [
+            checks.AC_DEFINE("HAVE_OPENSSL_SSL_H"),
+            checks.AC_DEFINE("HAVE_OPENSSL"),
+            checks.AC_DEFINE("HAVE_TLS"),
+        ],
+        "//conditions:default": [],
+    }) + [
+        # OL_NT_THREADS. configure tries NT threads first and skips POSIX threads where they link.
+        checks.AC_CHECK_FUNC("_beginthread"),
+        checks.AC_DEFINE(
+            "HAVE_NT_THREADS",
+            requires = ["ac_cv_func__beginthread"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_NT_SERVICE_MANAGER",
+            requires = ["ac_cv_func__beginthread"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_NT_EVENT_LOG",
+            requires = ["ac_cv_func__beginthread"],
+        ),
+        checks.AC_CHECK_HEADER(
+            "pthread.h",
+            includes = [utils.AC_INCLUDES_DEFAULT],
+            requires = ["!ac_cv_func__beginthread"],
+        ),
+        # OL_POSIX_THREAD_VERSION: 10 where the preprocessed <pthread.h> mentions pthread_detach,
+        # else 8. The drafts before PTHREAD_CREATE_JOINABLE (7 and older) are not reproduced;
+        # configure tells them apart by grepping pthread.h.
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_pthread_create_joinable",
+            code = utils.AC_LANG_PROGRAM(
+                ["#include <pthread.h>"],
+                "int i = PTHREAD_CREATE_JOINABLE;",
+            ),
+            requires = ["ac_cv_header_pthread_h"],
+        ),
+        checks.AC_CHECK_DECL(
+            "pthread_detach",
+            includes = ["#include <pthread.h>"],
+            requires = ["ol_cv_pthread_create_joinable"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_PTHREADS",
+            condition = "ac_cv_have_decl_pthread_detach",
+            if_false = 8,
+            if_true = 10,
+            requires = ["ol_cv_pthread_create_joinable"],
+        ),
+        # OL_PTHREAD_TEST_PROGRAM's final-POSIX branch, linked bare, then with -lpthread, -lc_r and
+        # -lpthreads. configure also tries compiler flags (-mt, -pthread, ...) and OSF/1 and IRIX
+        # library sets before -lpthread, and -threads and OSF/1 sets between -lc_r and -lpthreads;
+        # none of those is tried here.
+        checks.AC_SEARCH_LIBS(
+            "pthread_create",
+            _PTHREAD_LIBRARIES,
+            name = "ol_cv_pthread_create",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <pthread.h>",
+                    "static void *task(void *p)",
+                    "{",
+                    "\treturn (void *) (p == NULL);",
+                    "}",
+                ],
+                [
+                    "pthread_t t;",
+                    "int status;",
+                    "int detach = PTHREAD_CREATE_DETACHED;",
+                    "pthread_attr_t attr;",
+                    "status = pthread_attr_init(&attr);",
+                    "if( status ) return status;",
+                    "status = pthread_attr_setdetachstate(&attr, detach);",
+                    "if( status ) return status;",
+                    "status = pthread_create( &t, &attr, task, NULL );",
+                    "if( status ) return status;",
+                ],
+            ),
+            requires = ["HAVE_PTHREADS"],
+            subst = "LTHREAD_LIBS",
+        ),
+        # OL_HEADER_GNU_PTH_PTHREAD_H: GNU Pth's pthread.h, where configure skips <sched.h>.
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_header_gnu_pth_pthread_h",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <pthread.h>",
+                    "#ifndef _POSIX_THREAD_IS_GNU_PTH",
+                    "#error not GNU Pth",
+                    "#endif",
+                ],
+                "",
+            ),
+            requires = ["HAVE_PTHREADS"],
+        ),
+        checks.AC_CHECK_HEADER(
+            "sched.h",
+            define = "HAVE_SCHED_H",
+            includes = [utils.AC_INCLUDES_DEFAULT],
+            requires = [
+                "HAVE_PTHREADS",
+                "!ol_cv_header_gnu_pth_pthread_h",
+            ],
+        ),
+    ] + [
+        checks.AC_CHECK_FUNC(
+            func,
+            requires = _POSIX_THREADS,
+        )
+        for func in _THREAD_FUNCS
+    ] + [
+        checks.AC_TRY_LINK(
+            name = "ol_cv_func_pthread_rwlock_destroy",
+            code = _PTHREAD_RWLOCK_DESTROY_PROGRAM,
+            requires = _POSIX_THREADS,
+        ),
+    ] + [
+        # configure links these probes with the library the search found.
+        checks.AC_CHECK_LIB(
+            library,
+            func,
+            define = "ac_cv_lib_{}_{}".format(library, func),
+            requires = _POSIX_THREADS + ["ol_cv_pthread_create==-l" + library],
+        )
+        for library in _PTHREAD_LIBRARIES
+        for func in _THREAD_FUNCS
+    ] + [
+        checks.AC_CHECK_LIB(
+            library,
+            "pthread_rwlock_destroy",
+            code = _PTHREAD_RWLOCK_DESTROY_PROGRAM,
+            define = "ac_cv_lib_{}_pthread_rwlock_destroy".format(library),
+            requires = _POSIX_THREADS + ["ol_cv_pthread_create==-l" + library],
+        )
+        for library in _PTHREAD_LIBRARIES
+    ] + [
+        checks.AC_DEFINE(
+            "HAVE_" + func.upper(),
+            requires = [" || ".join(["ac_cv_func_" + func] + ["ac_cv_lib_{}_{}".format(library, func) for library in _PTHREAD_LIBRARIES])],
+        )
+        for func in _THREAD_FUNCS
+    ] + [
+        checks.AC_DEFINE(
+            "HAVE_PTHREAD_RWLOCK_DESTROY",
+            requires = [" || ".join(["ol_cv_func_pthread_rwlock_destroy"] + ["ac_cv_lib_{}_pthread_rwlock_destroy".format(library) for library in _PTHREAD_LIBRARIES])],
+        ),
+        # OL_HEADER_LINUX_THREADS greps the preprocessed <pthread.h> for the name.
+        checks.AC_CHECK_DECL(
+            "pthread_kill_other_threads_np",
+            includes = ["#include <pthread.h>"],
+            requires = ["HAVE_PTHREADS"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_LINUX_THREADS",
+            requires = ["ac_cv_have_decl_pthread_kill_other_threads_np"],
+        ),
+    ] + [
+        checks.AC_DEFINE(
+            define,
+            requires = _POSIX_THREADS,
+        )
+        for define in [
+            "REENTRANT",
+            "_REENTRANT",
+            "THREAD_SAFE",
+            "_THREAD_SAFE",
+            "THREADSAFE",
+            "_THREADSAFE",
+            "_SGI_MP_SOURCE",
+        ]
+    ] + [
+        checks.AC_DEFINE(
+            "NO_THREADS",
+            requires = ["!ac_cv_func__beginthread && !ol_cv_pthread_create"],
+        ),
+        checks.AC_DEFINE(
+            "LDAP_API_FEATURE_X_OPENLDAP_THREAD_SAFE",
+            requires = ["ac_cv_func__beginthread || ol_cv_pthread_create"],
+        ),
+        checks.AC_DEFINE(
+            "LDAP_API_FEATURE_X_OPENLDAP_REENTRANT",
+            requires = ["ac_cv_func__beginthread || ol_cv_pthread_create"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_link_threads",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#if HAVE_PTHREADS && NO_THREADS",
+                    "#error no library links pthread_create",
+                    "#endif",
+                ],
+                "",
+            ),
+            compile_defines = [
+                "HAVE_PTHREADS",
+                "NO_THREADS",
+            ],
+            error = "could not locate usable POSIX Threads",
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_linux_threads",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#if HAVE_PTHREADS && !NO_THREADS && (!HAVE_LINUX_THREADS != !HAVE_PTHREAD_KILL_OTHER_THREADS_NP)",
+                    "#error pthread.h and the thread library disagree",
+                    "#endif",
+                ],
+                "",
+            ),
+            compile_defines = [
+                "HAVE_LINUX_THREADS",
+                "HAVE_PTHREADS",
+                "HAVE_PTHREAD_KILL_OTHER_THREADS_NP",
+                "NO_THREADS",
+            ],
+            error = "LinuxThreads header/library mismatch",
+        ),
+    ] + macros.AC_CHECK_FUNCS([
+        "ctime_r",
+        "gmtime_r",
+        "localtime_r",
+        "gethostbyname_r",
+        "gethostbyaddr_r",
+    ]) + [
+        # OL_FUNC_CTIME_R_NARGS: exactly one of the two calls must compile.
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_func_ctime_r_nargs3",
+            code = utils.AC_LANG_PROGRAM(
+                ["#include <time.h>"],
+                "time_t ti; char *buffer; ctime_r(&ti,buffer,32);",
+            ),
+            requires = ["HAVE_CTIME_R"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_func_ctime_r_nargs2",
+            code = utils.AC_LANG_PROGRAM(
+                ["#include <time.h>"],
+                "time_t ti; char *buffer; ctime_r(&ti,buffer);",
+            ),
+            requires = ["HAVE_CTIME_R"],
+        ),
+        checks.AC_DEFINE(
+            "CTIME_R_NARGS",
+            condition = "ol_cv_func_ctime_r_nargs2",
+            if_false = 3,
+            if_true = 2,
+            requires = ["(ol_cv_func_ctime_r_nargs3 && !ol_cv_func_ctime_r_nargs2) || (!ol_cv_func_ctime_r_nargs3 && ol_cv_func_ctime_r_nargs2)"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_func_gethostbyname_r_nargs5",
+            code = utils.AC_LANG_PROGRAM(
+                _NETDB_INCLUDES,
+                [
+                    "struct hostent hent; char buffer[BUFSIZE];",
+                    "int bufsize=BUFSIZE;int h_errno;",
+                    "(void)gethostbyname_r(\"segovia.cs.purdue.edu\", &hent,",
+                    "\tbuffer, bufsize, &h_errno);",
+                ],
+            ),
+            requires = ["HAVE_GETHOSTBYNAME_R"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_func_gethostbyname_r_nargs6",
+            code = utils.AC_LANG_PROGRAM(
+                _NETDB_INCLUDES,
+                [
+                    "struct hostent hent;struct hostent *rhent;",
+                    "char buffer[BUFSIZE];",
+                    "int bufsize=BUFSIZE;int h_errno;",
+                    "(void)gethostbyname_r(\"localhost\", &hent, buffer, bufsize,",
+                    "\t&rhent, &h_errno);",
+                ],
+            ),
+            requires = ["HAVE_GETHOSTBYNAME_R"],
+        ),
+        checks.AC_DEFINE(
+            "GETHOSTBYNAME_R_NARGS",
+            condition = "ol_cv_func_gethostbyname_r_nargs6",
+            if_false = 5,
+            if_true = 6,
+            requires = ["(ol_cv_func_gethostbyname_r_nargs5 && !ol_cv_func_gethostbyname_r_nargs6) || (!ol_cv_func_gethostbyname_r_nargs5 && ol_cv_func_gethostbyname_r_nargs6)"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_func_gethostbyaddr_r_nargs7",
+            code = utils.AC_LANG_PROGRAM(
+                _NETDB_INCLUDES,
+                [
+                    "struct hostent hent; char buffer[BUFSIZE];",
+                    "struct in_addr add;",
+                    "size_t alen=sizeof(struct in_addr);",
+                    "int bufsize=BUFSIZE;int h_errno;",
+                    "(void)gethostbyaddr_r( (void *)&(add.s_addr),",
+                    "\talen, AF_INET, &hent, buffer, bufsize, &h_errno);",
+                ],
+            ),
+            requires = ["HAVE_GETHOSTBYADDR_R"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_func_gethostbyaddr_r_nargs8",
+            code = utils.AC_LANG_PROGRAM(
+                _NETDB_INCLUDES,
+                [
+                    "struct hostent hent;",
+                    "struct hostent *rhent; char buffer[BUFSIZE];",
+                    "struct in_addr add;",
+                    "size_t alen=sizeof(struct in_addr);",
+                    "int bufsize=BUFSIZE;int h_errno;",
+                    "(void)gethostbyaddr_r( (void *)&(add.s_addr),",
+                    "\talen, AF_INET, &hent, buffer, bufsize,",
+                    "\t&rhent, &h_errno);",
+                ],
+            ),
+            requires = ["HAVE_GETHOSTBYADDR_R"],
+        ),
+        checks.AC_DEFINE(
+            "GETHOSTBYADDR_R_NARGS",
+            condition = "ol_cv_func_gethostbyaddr_r_nargs8",
+            if_false = 7,
+            if_true = 8,
+            requires = ["(ol_cv_func_gethostbyaddr_r_nargs7 && !ol_cv_func_gethostbyaddr_r_nargs8) || (!ol_cv_func_gethostbyaddr_r_nargs7 && ol_cv_func_gethostbyaddr_r_nargs8)"],
+        ),
+
+        # --enable-syslog=auto.
+        checks.AC_CHECK_FUNC("openlog"),
+        checks.AC_DEFINE(
+            "LDAP_SYSLOG",
+            requires = ["ac_cv_func_openlog"],
+        ),
+
+        # configure tests the build host for a readable /dev/urandom, except when cross-compiling
+        # or targeting MinGW. This asserts the target's, so MSVC, whose runtime has none, is excluded
+        # as MinGW is.
+        checks.AC_DEFINE(
+            "URANDOM_DEVICE",
+            "\"/dev/urandom\"",
+            requires = ["!ac_cv_mingw32 && !ol_cv_msvc"],
+        ),
+    ] + [
+        checks.AC_CHECK_TYPE(
+            type_name,
+            includes = [utils.AC_INCLUDES_DEFAULT],
+        )
+        for type_name in [
+            "pid_t",
+            "ssize_t",
+            "caddr_t",
+            "size_t",
+        ]
+    ] + [
+        checks.AC_DEFINE(
+            "pid_t",
+            "int",
+            requires = ["!ac_cv_type_pid_t"],
+        ),
+        checks.AC_DEFINE(
+            "ssize_t",
+            "signed int",
+            requires = ["!ac_cv_type_ssize_t"],
+        ),
+        checks.AC_DEFINE(
+            "caddr_t",
+            "char *",
+            requires = ["!ac_cv_type_caddr_t"],
+        ),
+        checks.AC_DEFINE(
+            "size_t",
+            "unsigned",
+            requires = ["!ac_cv_type_size_t"],
+        ),
+    ] + macros.AC_CHECK_TYPES(
+        ["long long"],
+        includes = [utils.AC_INCLUDES_DEFAULT],
+    ) + macros.AC_CHECK_TYPES(
+        ["struct timespec"],
+        includes = ["#include <time.h>"],
+    ) + [
+        checks.AC_CHECK_TYPE(
+            "socklen_t",
+            compile_defines = [
+                "HAVE_SYS_SOCKET_H",
+                "HAVE_WINSOCK2",
+            ],
+            includes = _SOCKET_INCLUDES + ["#if HAVE_WINSOCK2\n#include <ws2tcpip.h>\n#endif"],
+        ),
+        # configure tries arg 3 of accept() as each of socklen_t (where it exists), int, unsigned,
+        # unsigned long, long and size_t, and takes the first that compiles, or the first if none
+        # does. Only the first two are tried here.
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_type_ber_socklen_t_socklen_t",
+            code = [
+                utils.AC_LANG_PROGRAM(
+                    _SOCKET_INCLUDES + ["extern int accept(int s, {} *ap, socklen_t *lp);".format(addrtype)],
+                    "accept(0, (struct sockaddr *) 0, (socklen_t *) 0);",
+                )
+                for addrtype in [
+                    "struct sockaddr",
+                    "void",
+                ]
+            ],
+            compile_defines = ["HAVE_SYS_SOCKET_H"],
+            requires = ["ac_cv_type_socklen_t"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_type_ber_socklen_t_int",
+            code = [
+                utils.AC_LANG_PROGRAM(
+                    _SOCKET_INCLUDES + ["extern int accept(int s, {} *ap, int *lp);".format(addrtype)],
+                    "accept(0, (struct sockaddr *) 0, (int *) 0);",
+                )
+                for addrtype in [
+                    "struct sockaddr",
+                    "void",
+                ]
+            ],
+            compile_defines = ["HAVE_SYS_SOCKET_H"],
+        ),
+        checks.AC_DEFINE(
+            "ber_socklen_t",
+            condition = "ac_cv_type_socklen_t && (ol_cv_type_ber_socklen_t_socklen_t || !ol_cv_type_ber_socklen_t_int)",
+            if_false = "int",
+            if_true = "socklen_t",
+        ),
+        checks.AC_DEFINE(
+            "socklen_t",
+            "int",
+            requires = ["!ac_cv_type_socklen_t"],
+        ),
+        checks.AC_CHECK_TYPE(
+            "sig_atomic_t",
+            includes = [
+                utils.AC_INCLUDES_DEFAULT,
+                "#include <signal.h>",
+            ],
+        ),
+        checks.AC_DEFINE(
+            "sig_atomic_t",
+            "int",
+            requires = ["!ac_cv_type_sig_atomic_t"],
+        ),
+        # AC_TYPE_UID_T greps <sys/types.h> for uid_t and defines both.
+        checks.AC_CHECK_TYPE(
+            "uid_t",
+            includes = ["#include <sys/types.h>"],
+        ),
+        checks.AC_DEFINE(
+            "uid_t",
+            "int",
+            requires = ["!ac_cv_type_uid_t"],
+        ),
+        checks.AC_DEFINE(
+            "gid_t",
+            "int",
+            requires = ["!ac_cv_type_uid_t"],
+        ),
+    ] + macros.AC_CHECK_MEMBERS(
+        ["struct passwd.pw_passwd"],
+        includes = [
+            utils.AC_INCLUDES_DEFAULT,
+            "#include <pwd.h>",
+        ],
+    ) + [
+        # OL_C_UPPER_LOWER is not translated. Its run test checks what ISO C requires, that toupper()
+        # returns an uppercase letter unchanged, so a run answers no and C_UPPER_LOWER stays
+        # undefined, as here; cross-compiling, configure answers safe, which defines C_UPPER_LOWER.
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_c_const",
+            code = utils.AC_LANG_PROGRAM(
+                [],
+                [
+                    "/* Ultrix mips cc rejects this sort of thing.  */",
+                    "typedef int charset[2];",
+                    "const charset cs = { 0, 0 };",
+                    "/* SunOS 4.1.1 cc rejects this.  */",
+                    "char const *const *pcpcc;",
+                    "char **ppc;",
+                    "/* NEC SVR4.0.2 mips cc rejects this.  */",
+                    "struct point {int x, y;};",
+                    "static struct point const zero = {0,0};",
+                    "/* IBM XL C 1.02.0.0 rejects this.",
+                    "   It does not let you subtract one const X* pointer from another in",
+                    "   an arm of an if-expression whose if-part is not a constant",
+                    "   expression */",
+                    "const char *g = \"string\";",
+                    "pcpcc = &g + (g ? g-g : 0);",
+                    "/* HPUX 7.0 cc rejects these. */",
+                    "++pcpcc;",
+                    "ppc = (char**) pcpcc;",
+                    "pcpcc = (char const *const *) ppc;",
+                    "{ /* SCO 3.2v4 cc rejects this sort of thing.  */",
+                    "  char tx;",
+                    "  char *t = &tx;",
+                    "  char const *s = 0 ? (char *) 0 : (char const *) 0;",
+                    "",
+                    "  *t++ = 0;",
+                    "  if (s) return 0;",
+                    "}",
+                    "{ /* Someone thinks the Sun supposedly-ANSI compiler will reject this.  */",
+                    "  int x[] = {25, 17};",
+                    "  const int *foo = &x[0];",
+                    "  ++foo;",
+                    "}",
+                    "{ /* Sun SC1.0 ANSI compiler rejects this -- but not the above. */",
+                    "  typedef const int *iptr;",
+                    "  iptr p = 0;",
+                    "  ++p;",
+                    "}",
+                    "{ /* IBM XL C 1.02.0.0 rejects this sort of thing, saying",
+                    "     \"k.c\", line 2.27: 1506-025 (S) Operand must be a modifiable lvalue. */",
+                    "  struct s { int j; const int *ap[3]; } bx;",
+                    "  struct s *b = &bx; b->j = 5;",
+                    "}",
+                    "{ /* ULTRIX-32 V3.1 (Rev 9) vcc rejects this */",
+                    "  const int foo = 10;",
+                    "  if (!foo) return 0;",
+                    "}",
+                    "return !cs[0] && !zero.x;",
+                ],
+            ),
+        ),
+        checks.AC_DEFINE(
+            "const",
+            "",
+            requires = ["!ac_cv_c_const"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ol_cv_c_volatile",
+            code = utils.AC_LANG_PROGRAM(
+                ["int x, y, z;"],
+                [
+                    "volatile int a; int * volatile b = x ? &y : &z;",
+                    "/* Older MIPS compilers (eg., in Ultrix 4.2) don't like *b = 0 */",
+                    "*b = 0;",
+                ],
+            ),
+        ),
+        checks.AC_DEFINE(
+            "volatile",
+            "",
+            requires = ["!ol_cv_c_volatile"],
+        ),
+
+        # AC_C_BIGENDIAN's compile-time tests: <sys/param.h>'s BYTE_ORDER, then <limits.h>'s
+        # _BIG_ENDIAN. Where neither decides, configure runs a program; here WORDS_BIGENDIAN stays
+        # undefined.
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_c_bigendian_param",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <sys/types.h>",
+                    "#include <sys/param.h>",
+                ],
+                [
+                    "#if ! (defined BYTE_ORDER && defined BIG_ENDIAN \\",
+                    "     && defined LITTLE_ENDIAN && BYTE_ORDER && BIG_ENDIAN \\",
+                    "     && LITTLE_ENDIAN)",
+                    " bogus endian macros",
+                    "#endif",
+                ],
+            ),
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_c_bigendian_param_big",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#include <sys/types.h>",
+                    "#include <sys/param.h>",
+                ],
+                [
+                    "#if BYTE_ORDER != BIG_ENDIAN",
+                    " not big endian",
+                    "#endif",
+                ],
+            ),
+            requires = ["ac_cv_c_bigendian_param"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_c_bigendian_limits",
+            code = utils.AC_LANG_PROGRAM(
+                ["#include <limits.h>"],
+                [
+                    "#if ! (defined _LITTLE_ENDIAN || defined _BIG_ENDIAN)",
+                    " bogus endian macros",
+                    "#endif",
+                ],
+            ),
+            requires = ["!ac_cv_c_bigendian_param"],
+        ),
+        checks.AC_TRY_COMPILE(
+            name = "ac_cv_c_bigendian_limits_big",
+            code = utils.AC_LANG_PROGRAM(
+                ["#include <limits.h>"],
+                [
+                    "#ifndef _BIG_ENDIAN",
+                    " not big endian",
+                    "#endif",
+                ],
+            ),
+            requires = ["ac_cv_c_bigendian_limits"],
+        ),
+        checks.AC_DEFINE(
+            "WORDS_BIGENDIAN",
+            requires = ["ac_cv_c_bigendian_param_big || ac_cv_c_bigendian_limits_big"],
+        ),
+        checks.AC_CHECK_SIZEOF(
+            "short",
+            define = "SIZEOF_SHORT",
+        ),
+        checks.AC_CHECK_SIZEOF(
+            "int",
+            define = "SIZEOF_INT",
+        ),
+        checks.AC_CHECK_SIZEOF(
+            "long",
+            define = "SIZEOF_LONG",
+        ),
+        checks.AC_CHECK_SIZEOF("long long"),
+        checks.AC_CHECK_SIZEOF(
+            "wchar_t",
+            define = "SIZEOF_WCHAR_T",
+        ),
+        checks.AC_DEFINE(
+            "LBER_INT_T",
+            condition = "ac_cv_sizeof_int<4",
+            if_false = "int",
+            if_true = "long",
+        ),
+        checks.AC_DEFINE("LBER_LEN_T", "long"),
+        checks.AC_DEFINE("LBER_SOCKET_T", "int"),
+        checks.AC_DEFINE("LBER_TAG_T", "long"),
+        # --with-mp=auto stops at the first of long long and long that is wider than 32 bits.
+        # OpenSSL's BIGNUM and GMP come after both and are not probed.
+        checks.AC_DEFINE(
+            "USE_MP_LONG_LONG",
+            requires = ["ac_cv_sizeof_long_long>4"],
+        ),
+        checks.AC_DEFINE(
+            "USE_MP_LONG",
+            requires = [
+                "ac_cv_sizeof_long_long<=4",
+                "ac_cv_sizeof_long>4",
+            ],
+        ),
+
+        # AC_FUNC_MEMCMP's run test checks that memcmp() compares bytes as unsigned char, including
+        # on unaligned buffers, which ISO C requires, so NEED_MEMCMP_REPLACEMENT stays undefined.
+        checks.AC_TRY_LINK(
+            name = "ol_cv_func_inet_aton",
+            code = utils.AC_LANG_PROGRAM(
+                [
+                    "#if HAVE_SYS_TYPES_H",
+                    "#\tinclude <sys/types.h>",
+                    "#endif",
+                    "#if HAVE_SYS_SOCKET_H",
+                    "#\tinclude <sys/socket.h>",
+                    "#\tif HAVE_SYS_SELECT_H",
+                    "#\t\tinclude <sys/select.h>",
+                    "#\tendif",
+                    "#\tinclude <netinet/in.h>",
+                    "#\tif HAVE_ARPA_INET_H",
+                    "#\t\tinclude <arpa/inet.h>",
+                    "#\tendif",
+                    "#endif",
+                ],
+                [
+                    "struct in_addr in;",
+                    "int rc = inet_aton( \"255.255.255.255\", &in );",
+                ],
+            ),
+            compile_defines = [
+                "HAVE_ARPA_INET_H",
+                "HAVE_SYS_SELECT_H",
+                "HAVE_SYS_SOCKET_H",
+                "HAVE_SYS_TYPES_H",
+            ],
+            define = "HAVE_INET_ATON",
+        ),
+        # AC_CHECK_FUNC(_snprintf) caches snprintf as found, and so does the vsnprintf/_vsnprintf
+        # pair. What's still missing becomes lber's own ber_pvt_ function.
+        # _snprintf and _vsnprintf take GNU's program alone, which does not find the UCRT's
+        # header-inline copies: a found _snprintf would define snprintf to it, and _snprintf does
+        # not null-terminate a truncated result.
+        # The other three take the default list, whose MSVC-only program finds the UCRT's
+        # header-inline vsnprintf, vprintf and snprintf. GNU's program alone misses them, and the
+        # UCRT's stdio.h #errors on the ber_pvt_ macro that follows.
+        checks.AC_CHECK_FUNC(
+            "_snprintf",
+            code = utils.AC_LANG_FUNC_LINK_TRY("_snprintf"),
+        ),
+        checks.AC_CHECK_FUNC("vsnprintf"),
+        checks.AC_CHECK_FUNC(
+            "_vsnprintf",
+            code = utils.AC_LANG_FUNC_LINK_TRY("_vsnprintf"),
+        ),
+        checks.AC_CHECK_FUNC("vprintf"),
+        checks.AC_CHECK_FUNC(
+            "snprintf",
+            requires = [
+                "ac_cv_func_vprintf",
+                "!ac_cv_func__snprintf",
+            ],
+        ),
+        checks.AC_DEFINE(
+            "snprintf",
+            condition = "ac_cv_func__snprintf",
+            if_false = "ber_pvt_snprintf",
+            if_true = "_snprintf",
+            requires = ["!ac_cv_func_snprintf"],
+        ),
+        checks.AC_DEFINE(
+            "vsnprintf",
+            condition = "ac_cv_func__vsnprintf",
+            if_false = "ber_pvt_vsnprintf",
+            if_true = "_vsnprintf",
+            requires = ["!ac_cv_func_vsnprintf"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_SNPRINTF",
+            requires = ["ac_cv_func_vprintf && (ac_cv_func_snprintf || ac_cv_func__snprintf)"],
+        ),
+        checks.AC_DEFINE(
+            "HAVE_VSNPRINTF",
+            requires = ["ac_cv_func_vsnprintf || (ac_cv_func_vprintf && ac_cv_func__vsnprintf)"],
+        ),
+    ] + macros.AC_CHECK_FUNCS([
+        "bcopy",
+        "clock_gettime",
+    ]) + [
+        checks.AC_CHECK_FUNC("closesocket"),
+        checks.AC_DEFINE(
+            "HAVE_CLOSESOCKET",
+            requires = ["ac_cv_func_closesocket || HAVE_WINSOCK"],
+        ),
+    ] + macros.AC_CHECK_FUNCS([
+        "fcntl",
+        "flock",
+        "fstat",
+        "getdtablesize",
+        "geteuid",
+        "getpassphrase",
+        "getpwnam",
+        "getspnam",
+        "gettimeofday",
+        "inet_ntoa_b",
+        "lockf",
+        "memcpy",
+        "memmove",
+        "memrchr",
+        "mkstemp",
+        "mktemp",
+        "pipe",
+        "setsid",
+        "strdup",
+        "strpbrk",
+        "strrchr",
+        "strtoq",
+        "strtouq",
+        "strtoll",
+        "strtoull",
+        "strspn",
+        "sysconf",
+        "sendmsg",
+        "getopt",
+        "getpeereid",
+    ]) + macros.AC_CHECK_FUNCS(
+        ["getpeerucred"],
+        requires = ["!HAVE_GETPEEREID"],
+    ) + macros.AC_CHECK_MEMBERS(
+        ["struct msghdr.msg_accrightslen"],
+        compile_defines = ["HAVE_SYS_SOCKET_H"],
+        includes = _SOCKET_INCLUDES,
+        requires = [
+            "!HAVE_GETPEEREID",
+            "!HAVE_GETPEERUCRED",
+        ],
+    ) + macros.AC_CHECK_MEMBERS(
+        ["struct msghdr.msg_control"],
+        compile_defines = ["HAVE_SYS_SOCKET_H"],
+        includes = _SOCKET_INCLUDES,
+        requires = [
+            "!HAVE_GETPEEREID",
+            "!HAVE_GETPEERUCRED",
+            "!HAVE_STRUCT_MSGHDR_MSG_ACCRIGHTSLEN",
+        ],
+    ) + [
+        # --enable-debug=yes, configure's default.
+        checks.AC_DEFINE("LDAP_DEBUG"),
+        checks.AC_DEFINE(
+            "LDAP_VENDOR_VERSION",
+            int(_VERSION[0]) * 10000 + int(_VERSION[1]) * 100 + int(_VERSION[2]),
+        ),
+        checks.AC_DEFINE(
+            "LDAP_VENDOR_VERSION_MAJOR",
+            int(_VERSION[0]),
+        ),
+        checks.AC_DEFINE(
+            "LDAP_VENDOR_VERSION_MINOR",
+            int(_VERSION[1]),
+        ),
+        checks.AC_DEFINE(
+            "LDAP_VENDOR_VERSION_PATCH",
+            int(_VERSION[2]),
+        ),
+    ],
+    visibility = [
+        "//include:__pkg__",
+        "//libraries/liblber:__pkg__",
+        "//libraries/libldap:__pkg__",
+    ],
+    deps = [":package_info"],
+)

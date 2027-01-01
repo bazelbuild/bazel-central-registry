@@ -1,0 +1,146 @@
+Find the share directory and yosys-abc from argv[0], unresolved.
+
+proc_self_dirname() asks the operating system where the executable is
+(/proc/self/exe on Linux), which gives an absolute path with symlinks
+resolved. Under Bazel that is the output base on the host: Yosys then
+reads the share directory from outside the sandbox, and writes that
+absolute path into the `src` attribute of every cell it reads from
+there, so a netlist differs from one machine to the next.
+
+With YOSYS_SELF_DIRNAME_FROM_ARGV0 defined the directory comes from
+argv[0] as given, with a second look in the runfiles tree of the
+executable for actions that only list Yosys as a tool.
+
+A relative path still holds the configuration of the build and, in a
+runfiles tree, the name of the repository. So in `src` attributes and
+in the names generated from a file name, a file of the share directory
+goes by `+/<path>`, the way it is written in a script. Log and error
+messages keep the path the file was opened with.
+
+Upstream has no flag or environment variable for this. The closest is
+https://github.com/YosysHQ/yosys/pull/2430 (YOSYS_HOME), which is not
+merged.
+
+diff --git a/frontends/ast/ast.cc b/frontends/ast/ast.cc
+--- a/frontends/ast/ast.cc
++++ b/frontends/ast/ast.cc
+@@ -1138,7 +1138,7 @@
+ 
+ std::string AstNode::loc_string() const
+ {
+-	return stringf("%s:%d.%d-%d.%d", location.begin.filename->c_str(), location.begin.line, location.begin.column, location.end.line, location.end.column);
++	return stringf("%s:%d.%d-%d.%d", yosys_src_filename(*location.begin.filename).c_str(), location.begin.line, location.begin.column, location.end.line, location.end.column);
+ }
+ 
+ static IdString build_hier_content(TwinePool &pool, std::string_view content)
+diff --git a/kernel/driver.cc b/kernel/driver.cc
+--- a/kernel/driver.cc
++++ b/kernel/driver.cc
+@@ -102,6 +102,12 @@
+ #endif
+ }
+ 
++#if defined(YOSYS_SELF_DIRNAME_FROM_ARGV0)
++namespace Yosys {
++extern const char *yosys_invoked_as;
++};
++#endif
++
+ #if defined(__OpenBSD__)
+ namespace Yosys {
+ extern char *yosys_argv0;
+@@ -551,6 +557,11 @@
+ 	if (print_stats)
+ 		logger().start_hasher();
+ 
++#if defined(YOSYS_SELF_DIRNAME_FROM_ARGV0)
++	// save how the executable was invoked for proc_self_dirname()
++	yosys_invoked_as = argv[0];
++#endif
++
+ #if defined(__OpenBSD__)
+ 	// save the executable origin for proc_self_dirname()
+ 	yosys_argv0 = argv[0];
+diff --git a/kernel/rtlil.h b/kernel/rtlil.h
+--- a/kernel/rtlil.h
++++ b/kernel/rtlil.h
+@@ -30,6 +30,10 @@
+ 
+ YOSYS_NAMESPACE_BEGIN
+ 
++// The name a source file goes by in `src` attributes and in generated
++// names. Defined in kernel/yosys.cc.
++std::string yosys_src_filename(const std::string &filename);
++
+ // Magic number, ensures all hashes collide for unhashable objects
+ // because they have no owner that could capture PRNG "hasher" state
+ static constexpr Hasher::hash_t LARGE_HASHIDX_COLLIDER = 0;
+@@ -174,8 +178,9 @@
+ 		}
+ 	};
+ 
+-	static inline std::string encode_filename(const std::string &filename)
++	static inline std::string encode_filename(const std::string &name)
+ 	{
++		std::string filename = yosys_src_filename(name);
+ 		std::stringstream val;
+ 		if (!std::any_of(filename.begin(), filename.end(), [](char c) {
+ 			return static_cast<unsigned char>(c) < 33 || static_cast<unsigned char>(c) > 126;
+diff --git a/kernel/yosys.cc b/kernel/yosys.cc
+--- a/kernel/yosys.cc
++++ b/kernel/yosys.cc
+@@ -447,7 +447,32 @@
+ 
+ #endif
+ 
+-#if defined(__linux__) || defined(__CYGWIN__) || defined(__gnu_hurd__)
++#if defined(YOSYS_SELF_DIRNAME_FROM_ARGV0)
++// Set by main() before yosys_setup().
++const char *yosys_invoked_as = nullptr;
++
++// The directory of the executable as it was invoked, without asking the
++// operating system where that is. The share directory and yosys-abc are
++// found relative to it, and its name ends up in the `src` attribute of
++// every cell read from the share directory. A resolved path would put the
++// absolute location of the build that ran Yosys into the netlist.
++//
++// Bazel stages the share directory next to the executable when an action
++// lists it as an input, and otherwise only in the runfiles tree of the
++// executable, so that is looked at second.
++std::string proc_self_dirname()
++{
++	std::string path = yosys_invoked_as ? yosys_invoked_as : "";
++	size_t pos = path.find_last_of("/\\");
++	std::string dirname = pos == std::string::npos ? "./" : path.substr(0, pos + 1);
++	if (check_directory_exists(dirname + "share", true))
++		return dirname;
++	std::string runfiles = path + ".runfiles/" YOSYS_RUNFILES_REPO "/";
++	if (check_directory_exists(runfiles + "share", true))
++		return runfiles;
++	return dirname;
++}
++#elif defined(__linux__) || defined(__CYGWIN__) || defined(__gnu_hurd__)
+ std::string proc_self_dirname()
+ {
+ 	std::string path(4096, '\0');
+@@ -652,6 +677,20 @@
+ 	return yosys_share_dirname;
+ }
+ 
++// A file of the share directory goes by `+/<path>`, the way it is written
++// in a script, in place of the path it was opened with. That path depends
++// on where the share directory is: under Bazel it holds the configuration
++// of the build and, for a tool with a runfiles tree, the name of the
++// repository.
++std::string yosys_src_filename(const std::string &filename)
++{
++#if defined(YOSYS_SELF_DIRNAME_FROM_ARGV0)
++	if (!yosys_share_dirname.empty() && filename.compare(0, yosys_share_dirname.size(), yosys_share_dirname) == 0)
++		return "+/" + filename.substr(yosys_share_dirname.size());
++#endif
++	return filename;
++}
++
+ std::string proc_program_prefix()
+ {
+ 	return YOSYS_PROGRAM_PREFIX;

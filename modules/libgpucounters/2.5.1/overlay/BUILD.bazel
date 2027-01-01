@@ -1,0 +1,86 @@
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+package(default_package_metadata = [":package_metadata"])
+
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:MIT",
+    text = "LICENSE.md",
+)
+
+license(
+    name = "device_license",
+    kind = "@package_metadata//licenses/spdx:MIT",
+    text = "backend/LICENSE.md",
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [
+        ":device_license",
+        ":license",
+    ],
+    purl = purl.bazel(
+        module_name(),
+        module_version(),
+    ),
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "device_src_headers",
+    hdrs = glob(["backend/device/src/**/*.hpp"]),
+    strip_include_prefix = "backend/device/src",
+)
+
+cc_library(
+    name = "device",
+    srcs = glob(["backend/device/src/**/*.cpp"]),
+    hdrs = glob(["backend/device/include/**/*.hpp"]),
+    copts = ["-pthread"],
+    linkopts = ["-pthread"],
+    local_defines = ["HWCPIPE_DEVICE_BUILDING=1"],
+    strip_include_prefix = "backend/device/include",
+    target_compatible_with = select({
+        "@platforms//os:android": [],
+        "@platforms//os:linux": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    visibility = ["//visibility:public"],
+    # Public device headers include device/ioctl/kinstr_prfcnt/print.hpp from src.
+    deps = [":device_src_headers"],
+)
+
+cc_library(
+    name = "hwcpipe_src_headers",
+    hdrs = glob(["hwcpipe/src/**/*.hpp"]),
+    strip_include_prefix = "hwcpipe/src",
+)
+
+cc_library(
+    name = "hwcpipe",
+    srcs = glob(["hwcpipe/src/**/*.cpp"]),
+    hdrs = glob([
+        "hwcpipe/include/**/*.h",
+        "hwcpipe/include/**/*.hpp",
+    ]),
+    implementation_deps = [":hwcpipe_src_headers"],
+    strip_include_prefix = "hwcpipe/include",
+    visibility = ["//visibility:public"],
+    deps = [":device"],
+)
+
+alias(
+    name = "gpucounters",
+    actual = ":hwcpipe",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "libgpucounters",
+    actual = ":gpucounters",
+    visibility = ["//visibility:public"],
+)

@@ -1,0 +1,295 @@
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc_autoconf//autoconf:autoconf.bzl", "autoconf")
+load("@rules_cc_autoconf//autoconf:autoconf_hdr.bzl", "autoconf_hdr")
+load("@rules_cc_autoconf//autoconf:autoconf_package_info.bzl", "autoconf_package_info")
+load("@rules_cc_autoconf//autoconf:checks.bzl", "checks", "utils")
+load(":autoconf.bzl", "NO_WARNINGS", "configure")
+load(":gen.bzl", "rdata_table")
+
+# The targets of configure.ac and the Makefile.in files, declared by the generated
+# autoconf.bzl beside this file; this file is hand-written and kept as it is.  A target
+# added below is the module's own; one named like a generated target replaces it at the
+# next conversion.
+configure()
+
+# AC_INIT's version is `9.11`; the release is the `version` file's 9.11.36, which the module
+# version would otherwise put in PACKAGE_VERSION.
+autoconf_package_info(
+    name = "package",
+    package_name = "BIND",
+    package_bugreport = "info@isc.org",
+    package_tarname = "bind",
+    package_url = "https://www.isc.org/downloads/BIND/",
+    package_version = "9.11",
+    visibility = ["//visibility:private"],
+)
+
+# lib/dns/gen writes the rdata type and class tables from the lib/dns/rdata tree. It is built
+# for the exec platform, ahead of `isc`, so it takes the one isc header it needs by itself.
+cc_library(
+    name = "isc_lang",
+    hdrs = ["lib/isc/include/isc/lang.h"],
+    strip_include_prefix = "lib/isc/include",
+    visibility = ["//visibility:private"],
+)
+
+cc_binary(
+    name = "lib/dns/gen",
+    srcs = [
+        "lib/dns/gen.c",
+        "lib/dns/gen-unix.h",
+        "lib/dns/gen-win32.h",
+    ],
+    copts = NO_WARNINGS,
+    visibility = ["//visibility:private"],
+    deps = [":isc_lang"],
+)
+
+[
+    rdata_table(
+        name = name,
+        srcs = glob(["lib/dns/rdata/**"]),
+        out = out,
+        kind = kind,
+        prefix = "lib/dns/rdata/rdatastructpre.h",
+        suffix = "lib/dns/rdata/rdatastructsuf.h",
+        visibility = ["//visibility:private"],
+    )
+    for name, kind, out in [
+        ("dns_enumtype_h", "type", "lib/dns/include/dns/enumtype.h"),
+        ("dns_enumclass_h", "class", "lib/dns/include/dns/enumclass.h"),
+        ("dns_rdatastruct_h", "struct", "lib/dns/include/dns/rdatastruct.h"),
+        ("dns_code_h", "code", "lib/dns/code.h"),
+    ]
+]
+
+# code.h includes every file of lib/dns/rdata by its path from lib/dns.
+cc_library(
+    name = "dns_code",
+    hdrs = [":dns_code_h"],
+    strip_include_prefix = "lib/dns",
+    textual_hdrs = glob(["lib/dns/rdata/**"]),
+    visibility = ["//visibility:private"],
+)
+
+# configure.ac:4378 sets ISC_PLATFORM_BUSYWAITNOP under threads from an `asm("rep; nop")` probe
+# per x86 host. The conversion leaves the substitution out, so isc/platform.h is rendered here
+# with it; the probe fails to assemble on any other CPU, which is the answer configure gives.
+autoconf(
+    name = "busywait",
+    checks = select({
+        ":threads_enabled": [
+            checks.AC_TRY_COMPILE(
+                name = "bind_cv_asm_rep_nop",
+                code = utils.AC_LANG_PROGRAM(
+                    [],
+                    ["asm(\"rep; nop\");"],
+                ),
+            ),
+            checks.AC_SUBST(
+                "ISC_PLATFORM_BUSYWAITNOP",
+                condition = "bind_cv_asm_rep_nop",
+                if_false = "",
+                if_true = "#define ISC_PLATFORM_BUSYWAITNOP asm(\"rep; nop\")",
+            ),
+        ],
+        "//conditions:default": [checks.AC_SUBST("ISC_PLATFORM_BUSYWAITNOP", "")],
+    }),
+    visibility = ["//visibility:private"],
+)
+
+autoconf_hdr(
+    name = "lib_isc_include_isc_platform_h",
+    out = "lib/isc/include/isc/platform.h",
+    mode = "subst",
+    template = "lib/isc/include/isc/platform.h.in",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":autoconf",
+        ":busywait",
+    ],
+)
+
+# What `make install` puts under include/: the generated libraries keep their headers to
+# themselves, so each public name below is the library with its installed headers. config.h
+# stays out of them: a consumer built with autoconf has one of its own.
+cc_library(
+    name = "isc_headers",
+    hdrs = glob([
+        "lib/isc/include/**/*.h",
+        "lib/isc/unix/include/**/*.h",
+    ]) + [":lib_isc_include_isc_platform_h"] + select({
+        ":threads_enabled": glob(["lib/isc/pthreads/include/**/*.h"]),
+        "//conditions:default": glob(["lib/isc/nothreads/include/**/*.h"]),
+    }) + select({
+        "@platforms//cpu:x86_32": ["lib/isc/x86_32/include/isc/atomic.h"],
+        "@platforms//cpu:x86_64": ["lib/isc/x86_32/include/isc/atomic.h"],
+        "//conditions:default": ["lib/isc/noatomic/include/isc/atomic.h"],
+    }),
+    includes = [
+        "lib/isc/include",
+        "lib/isc/unix/include",
+    ] + select({
+        ":threads_enabled": ["lib/isc/pthreads/include"],
+        "//conditions:default": ["lib/isc/nothreads/include"],
+    }) + select({
+        "@platforms//cpu:x86_32": ["lib/isc/x86_32/include"],
+        "@platforms//cpu:x86_64": ["lib/isc/x86_32/include"],
+        "//conditions:default": ["lib/isc/noatomic/include"],
+    }),
+    visibility = ["//visibility:private"],
+)
+
+# The include directories and configured headers of the other libraries.
+HEADERS = {
+    "bind9": (
+        ["lib/bind9/include"],
+        [],
+    ),
+    "dns": (
+        ["lib/dns/include"],
+        [
+            ":dns_enumclass_h",
+            ":dns_enumtype_h",
+            ":dns_rdatastruct_h",
+        ],
+    ),
+    "irs": (
+        ["lib/irs/include"],
+        [
+            ":lib_irs_include_irs_netdb_h",
+            ":lib_irs_include_irs_platform_h",
+        ],
+    ),
+    "isccc": (
+        ["lib/isccc/include"],
+        [],
+    ),
+    "isccfg": (
+        ["lib/isccfg/include"],
+        [],
+    ),
+    "lwres": (
+        [
+            "lib/lwres/include",
+            "lib/lwres/unix/include",
+        ],
+        [
+            ":lib_lwres_include_lwres_netdb_h",
+            ":lib_lwres_include_lwres_platform_h",
+        ],
+    ),
+}
+
+[
+    cc_library(
+        name = name + "_headers",
+        hdrs = glob([directory + "/**/*.h" for directory in directories]) + configured,
+        includes = directories,
+        visibility = ["//visibility:private"],
+    )
+    for name, (directories, configured) in HEADERS.items()
+]
+
+cc_library(
+    name = "isc",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":isc_headers",
+        ":lib/isc/isc",
+    ],
+)
+
+cc_library(
+    name = "isccc",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":isc",
+        ":isccc_headers",
+        ":lib/isccc/isccc",
+    ],
+)
+
+cc_library(
+    name = "dns",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":dns_headers",
+        ":isc",
+        ":lib/dns/dns",
+    ],
+)
+
+cc_library(
+    name = "isccfg",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":dns",
+        ":isccfg_headers",
+        ":lib/isccfg/isccfg",
+    ],
+)
+
+cc_library(
+    name = "irs",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":irs_headers",
+        ":isccfg",
+        ":lib/irs/irs",
+    ],
+)
+
+cc_library(
+    name = "bind9",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":bind9_headers",
+        ":isccfg",
+        ":lib/bind9/bind9",
+    ],
+)
+
+cc_library(
+    name = "lwres",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":lib/lwres/lwres",
+        ":lwres_headers",
+    ],
+)
+
+[
+    alias(
+        name = "lib" + name,
+        actual = ":" + name,
+        visibility = ["//visibility:public"],
+    )
+    for name in [
+        "bind9",
+        "dns",
+        "irs",
+        "isc",
+        "isccc",
+        "isccfg",
+        "lwres",
+    ]
+]
+
+# The names `make install` links to a program that reads its argv[0].
+[
+    copy_file(
+        name = link,
+        src = ":" + program,
+        out = "bin/" + link,
+        is_executable = True,
+        visibility = ["//visibility:public"],
+    )
+    for link, program in {
+        "lwresd": "named",
+        "named-compilezone": "named-checkzone",
+        "tsig-keygen": "ddns-confgen",
+    }.items()
+]

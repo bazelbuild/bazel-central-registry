@@ -1,0 +1,171 @@
+"""Bazel build file for libsodium."""
+
+load("@bazel_skylib//lib:selects.bzl", "selects")
+load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_license//rules:license.bzl", "license")
+
+package(default_applicable_licenses = [":license"])
+
+license(
+    name = "license",
+    license_kinds = ["@rules_license//licenses/spdx:ISC"],
+    license_text = "LICENSE",
+)
+
+# The release ships a full-build version header. Only its relative include
+# needs to change when the header lives in Bazel's generated include tree.
+expand_template(
+    name = "version_hdr",
+    out = "sodium/version.h",
+    substitutions = {'"export.h"': '"sodium/export.h"'},
+    template = "builds/msvc/version.h",
+)
+
+# As in upstream build.zig, compile the CPU-specific implementations with
+# per-function target attributes. sodium_init() detects the running CPU.
+_POSIX = [
+    "HAVE_ATOMIC_OPS",
+    "HAVE_GCC_MEMORY_FENCES",
+    "HAVE_GETPID",
+    "HAVE_INLINE_ASM",
+    "HAVE_MADVISE",
+    "HAVE_MLOCK",
+    "HAVE_MMAP",
+    "HAVE_MPROTECT",
+    "HAVE_NANOSLEEP",
+    "HAVE_POSIX_MEMALIGN",
+    "HAVE_PTHREAD",
+    "HAVE_RAISE",
+    "HAVE_SYSCONF",
+    "HAVE_SYS_MMAN_H",
+    "HAVE_SYS_PARAM_H",
+    "HAVE_TI_MODE",
+    "HAVE_WEAK_SYMBOLS",
+    "NATIVE_LITTLE_ENDIAN",
+    "TLS=__thread",
+]
+
+_X86 = [
+    "HAVE_AMD64_ASM",
+    "HAVE_AVX2INTRIN_H",
+    "HAVE_AVX512FINTRIN_H",
+    "HAVE_AVXINTRIN_H",
+    "HAVE_AVX_ASM",
+    "HAVE_CET_H=__has_include(<cet.h>)",
+    "HAVE_CPUID",
+    "HAVE_EMMINTRIN_H",
+    "HAVE_MMINTRIN_H",
+    "HAVE_PMMINTRIN_H",
+    "HAVE_RDRAND",
+    "HAVE_SMMINTRIN_H",
+    "HAVE_TMMINTRIN_H",
+    "HAVE_WMMINTRIN_H",
+]
+
+_OS = {
+    "linux": [
+        "ASM_HIDE_SYMBOL=.hidden",
+        "HAVE_GETAUXVAL",
+        "HAVE_SYS_AUXV_H",
+        "_GNU_SOURCE",
+    ],
+    "osx": [
+        "ASM_HIDE_SYMBOL=.private_extern",
+        "HAVE_MEMSET_S",
+    ],
+}
+
+_CPU = {
+    "aarch64": ["HAVE_ARMCRYPTO"],
+    "x86_64": _X86,
+}
+
+[
+    config_setting(
+        name = os + "_" + cpu,
+        constraint_values = [
+            "@platforms//os:" + os,
+            "@platforms//cpu:" + cpu,
+        ],
+    )
+    for os in _OS
+    for cpu in _CPU
+]
+
+_FEATURES = {
+    os + "_" + cpu: _POSIX + _OS[os] + _CPU[cpu]
+    for os in _OS
+    for cpu in _CPU
+}
+
+selects.config_setting_group(
+    name = "configured_platform",
+    match_any = _FEATURES.keys(),
+)
+
+_ASM = [
+    "src/libsodium/crypto_scalarmult/curve25519/sandy2x/sandy2x.S",
+    "src/libsodium/crypto_stream/salsa20/xmm6/salsa20_xmm6-asm.S",
+]
+
+cc_library(
+    name = "local_includes",
+    includes = [
+        "sodium",
+        "src/libsodium/include/sodium",
+    ],
+)
+
+cc_library(
+    name = "libsodium",
+    srcs = glob(["src/**/*.c"]) + select({
+        ":linux_x86_64": _ASM,
+        ":osx_x86_64": _ASM,
+        "//conditions:default": [],
+    }),
+    hdrs = glob(["src/**/*.h"]) + [":version_hdr"],
+    copts = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": [
+            "-Wno-unused-but-set-variable",
+            "-Wno-unused-function",
+            "-Wno-unknown-pragmas",
+            "-Wno-unused-variable",
+        ],
+    }) + select({
+        ":configured_platform": [
+            "-fno-strict-aliasing",
+            "-fno-strict-overflow",
+            "-fvisibility=hidden",
+            "-pthread",
+        ],
+        "//conditions:default": [],
+    }),
+    defines = select({
+        "@platforms//os:windows": ["SODIUM_STATIC"],
+        "//conditions:default": [],
+    }),
+    implementation_deps = [":local_includes"],
+    includes = ["src/libsodium/include"],
+    linkopts = select({
+        ":configured_platform": ["-pthread"],
+        "//conditions:default": [],
+    }),
+    local_defines = ["CONFIGURED"] + select(_FEATURES | {"//conditions:default": []}),
+    textual_hdrs = glob(
+        ["src/libsodium/**/*.S"],
+        exclude = _ASM,
+    ),
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "capabilities_test",
+    srcs = ["capabilities_test.c"],
+    local_defines = select({
+        ":configured_platform": ["CHECK_POSIX_FEATURES"],
+        "//conditions:default": [],
+    }),
+    deps = [":libsodium"],
+)
