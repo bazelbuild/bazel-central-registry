@@ -1,0 +1,96 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc_autoconf//autoconf:autoconf_hdr.bzl", "autoconf_hdr")
+
+autoconf_hdr(
+    name = "config_h",
+    out = "config.h",
+    template = "config.h.in",
+    deps = [
+        "//:configure",
+        "//:minidebuginfo_checks",
+        "//:zlibdebuginfo_checks",
+    ],
+)
+
+autoconf_hdr(
+    name = "tdep_libunwind_i_h",
+    out = "tdep/libunwind_i.h",
+    mode = "subst",
+    template = "tdep/libunwind_i.h.in",
+    deps = ["//:configure"],
+)
+
+# configure's config.h, with the defines that upstream puts on every compile line, .S files
+# included.
+cc_library(
+    name = "config",
+    hdrs = [":config_h"],
+    # HAZARD: a library names this in implementation_deps only. Named in a library's deps, it puts
+    # these defines on every dependent's compile line.
+    defines = [
+        "HAVE_CONFIG_H",
+        "_GNU_SOURCE",
+    ] + select({
+        "//:debug_logs_on": ["UNW_DEBUG"],
+        "//conditions:default": [],
+    }),
+    strip_include_prefix = ".",
+    visibility = [
+        "//src:__pkg__",
+        "//tests:__pkg__",
+    ],
+)
+
+cc_library(
+    name = "internal_hdrs",
+    hdrs = [
+        # noinst_HEADERS, for x86_64 and aarch64.
+        "dwarf.h",
+        "dwarf_i.h",
+        "dwarf-eh.h",
+        "compiler.h",
+        "libunwind_i.h",
+        "mempool.h",
+        "remote.h",
+        ":tdep_libunwind_i_h",
+        # include_HEADERS and nodist_include_HEADERS, which the sources include too.
+        "//include/api:libunwind-dynamic.h",
+        "//include/api:libunwind-ptrace.h",
+        "//include/api:libunwind-coredump.h",
+        "//include/api:libunwind_h",
+        "//include/api:libunwind_common_h",
+    ] + select({
+        "@platforms//cpu:aarch64": [
+            # include_HEADERS, then noinst_HEADERS.
+            "//include/api:libunwind-aarch64.h",
+            "tdep-aarch64/dwarf-config.h",
+            "tdep-aarch64/jmpbuf.h",
+            "tdep-aarch64/libunwind_i.h",
+        ],
+        "@platforms//cpu:x86_64": [
+            # include_HEADERS, then noinst_HEADERS.
+            "//include/api:libunwind-x86_64.h",
+            "tdep-x86_64/libunwind_i.h",
+            "tdep-x86_64/jmpbuf.h",
+            "tdep-x86_64/dwarf-config.h",
+        ],
+    }),
+    # AM_CPPFLAGS: include/ before include/tdep-<arch>/, so that "libunwind_i.h" names the header
+    # here and not the tdep-<arch> one of the same name.
+    includes = [
+        ".",
+        "api",
+    ] + select({
+        "@platforms//cpu:aarch64": ["tdep-aarch64"],
+        "@platforms//cpu:x86_64": ["tdep-x86_64"],
+    }),
+    target_compatible_with = select({
+        "@platforms//cpu:aarch64": [],
+        "@platforms//cpu:x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    visibility = [
+        "//src:__pkg__",
+        "//tests:__pkg__",
+    ],
+)
