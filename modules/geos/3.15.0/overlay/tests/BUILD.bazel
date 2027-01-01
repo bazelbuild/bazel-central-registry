@@ -1,0 +1,81 @@
+# The tests that upstream registers with ctest (tests/unit and
+# tests/xmltester). ctest runs each test binary once per test group or XML
+# file; here each binary runs all of them in one go, as upstream's
+# all-unit-tests and all-xml-tests do.
+load("@geos//:defs.bzl", "GEOS_COPTS")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+cc_library(
+    name = "unit_headers",
+    testonly = True,
+    hdrs = glob([
+        "unit/**/*.h",
+        "unit/**/*.hpp",
+    ]),
+    includes = ["unit"],
+)
+
+# unit/CMakeLists.txt: test_geos_unit with --data pointing at resources/.
+cc_test(
+    name = "test_geos_unit",
+    size = "large",
+    srcs = glob(["unit/**/*.cpp"]),
+    args = [
+        "--data",
+        "resources",
+    ],
+    copts = GEOS_COPTS,
+    data = glob(["resources/**"]),
+    linkopts = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": ["-pthread"],
+    }),
+    local_defines = ["HAVE_STD_FILESYSTEM"],
+    deps = [
+        ":unit_headers",
+        "@geos",
+        "@geos//:geos_c",
+    ],
+)
+
+cc_library(
+    name = "tinyxml2",
+    testonly = True,
+    srcs = ["xmltester/tinyxml2/tinyxml2.cpp"],
+    hdrs = ["xmltester/tinyxml2/tinyxml2.h"],
+    includes = ["xmltester/tinyxml2"],
+)
+
+# xmltester/CMakeLists.txt: test_xmltester -v --test-valid-output on every
+# XML file under these directories of xmltester/tests.
+XML_TESTS = glob([
+    "xmltester/tests/general/**/*.xml",
+    "xmltester/tests/issue/**/*.xml",
+    "xmltester/tests/misc/**/*.xml",
+    "xmltester/tests/robust/**/*.xml",
+    "xmltester/tests/validate/**/*.xml",
+])
+
+cc_test(
+    name = "test_xmltester",
+    size = "large",
+    srcs = [
+        "xmltester/BufferResultMatcher.cpp",
+        "xmltester/BufferResultMatcher.h",
+        "xmltester/SingleSidedBufferResultMatcher.cpp",
+        "xmltester/SingleSidedBufferResultMatcher.h",
+        "xmltester/XMLTester.cpp",
+        "xmltester/XMLTester.h",
+    ],
+    args = [
+        "-v",
+        "--test-valid-output",
+    ] + ["$(rootpath %s)" % f for f in XML_TESTS],
+    copts = GEOS_COPTS,
+    data = XML_TESTS,
+    deps = [
+        ":tinyxml2",
+        "@geos",
+    ],
+)
