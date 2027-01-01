@@ -1,0 +1,89 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+package(default_visibility = ["//visibility:private"])
+
+# Not on the include path of dependents: netinet/sctp.h would shadow the system's.
+cc_library(
+    name = "private_headers",
+    includes = ["usrsctplib"],
+    textual_hdrs = glob(
+        ["usrsctplib/**/*.h"],
+        exclude = ["usrsctplib/usrsctp.h"],
+    ),
+)
+
+cc_library(
+    name = "windows_libs",
+    linkopts = select({
+        "@rules_cc//cc/compiler:clang-cl": [
+            "-DEFAULTLIB:iphlpapi.lib",
+            "-DEFAULTLIB:ws2_32.lib",
+        ],
+        "@rules_cc//cc/compiler:msvc-cl": [
+            "-DEFAULTLIB:iphlpapi.lib",
+            "-DEFAULTLIB:ws2_32.lib",
+        ],
+        "//conditions:default": [
+            "-liphlpapi",
+            "-lws2_32",
+        ],
+    }),
+)
+
+cc_library(
+    name = "usrsctp",
+    srcs = glob(["usrsctplib/**/*.c"]),
+    hdrs = ["usrsctplib/usrsctp.h"],
+    copts = select({
+        "@rules_cc//cc/compiler:clang-cl": [],
+        "@rules_cc//cc/compiler:msvc-cl": [],
+        "//conditions:default": ["-std=c99"],
+    }),
+    implementation_deps = [":private_headers"] + select({
+        "@platforms//os:windows": [":windows_libs"],
+        "//conditions:default": [],
+    }),
+    linkopts = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": ["-pthread"],
+    }),
+    # Upstream's CMake defaults and the results of its configure checks.
+    local_defines = [
+        "INET",
+        "INET6",
+        "SCTP_DEBUG",
+        "SCTP_PROCESS_LEVEL_LOCKS",
+        "SCTP_SIMPLE_ALLOCATOR",
+        "__Userspace__",
+    ] + select({
+        "@platforms//os:linux": [
+            "HAVE_LINUX_IF_ADDR_H",
+            "HAVE_LINUX_RTNETLINK_H",
+            "HAVE_NETINET_IP_ICMP_H",
+            "HAVE_NET_ROUTE_H",
+            "HAVE_SYS_QUEUE_H",
+            "_GNU_SOURCE",
+        ],
+        "@platforms//os:macos": [
+            "HAVE_NETINET_IP_ICMP_H",
+            "HAVE_NET_ROUTE_H",
+            "HAVE_SA_LEN",
+            "HAVE_SCONN_LEN",
+            "HAVE_SIN6_LEN",
+            "HAVE_SIN_LEN",
+            "HAVE_SYS_QUEUE_H",
+            "__APPLE_USE_RFC_2292",
+        ],
+        "//conditions:default": [],
+    }),
+    strip_include_prefix = "usrsctplib",
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "loopback_test",
+    size = "small",
+    srcs = ["bazel/loopback_test.c"],
+    deps = [":usrsctp"],
+)
