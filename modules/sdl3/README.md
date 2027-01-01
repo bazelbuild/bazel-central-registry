@@ -41,8 +41,14 @@ video drivers. It also enables OpenGL through EGL, OpenGL ES 2, Vulkan, the
 V4L2 camera driver, and the evdev joystick and haptic drivers.
 
 The module disables each backend that has no Bazel module: PulseAudio,
-PipeWire, JACK, sndio, OSS, KMSDRM, libdecor, D-Bus, libudev, libusb,
+PipeWire, JACK, sndio, OSS, KMSDRM, D-Bus, libudev, libusb,
 liburing, GLX, XScrnSaver, XTest, fribidi and libthai.
+
+Since `3.4.22.bcr.1`, Linux consumers can enable Wayland client-side window
+decorations with `--@sdl3//:with_libdecor=true`. The flag defaults to false.
+When enabled, the build uses the libdecor 0.2.5 headers, and SDL loads
+`libdecor-0.so.0` from the host at runtime. Install libdecor and its decoration
+plugin on the host to use this feature.
 
 ## Runtime requirements
 
