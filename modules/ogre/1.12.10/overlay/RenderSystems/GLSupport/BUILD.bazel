@@ -1,0 +1,155 @@
+# Copyright 2026 Open Source Robotics Foundation, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+load("@rules_cc//cc:defs.bzl", "cc_library", "objc_library")
+
+package(
+    default_package_metadata = ["//:package_metadata"],
+    default_visibility = ["//visibility:private"],
+)
+
+genrule(
+    name = "OgreGLSupportPrerequisites_h",
+    outs = ["include/OgreGLSupportPrerequisites.h"],
+    cmd = "echo '#ifndef __OgreGLSupportPrerequisites_H__' > $@ && " +
+          "echo '#define __OgreGLSupportPrerequisites_H__' >> $@ && " +
+          "echo '#include \"OgrePrerequisites.h\"' >> $@ && " +
+          "echo '#define _OgreGLExport' >> $@ && " +
+          "echo '#endif' >> $@",
+)
+
+filegroup(
+    name = "RenderSystem_GLSupport_headers",
+    srcs = glob(["include/*.h"]) + [":OgreGLSupportPrerequisites_h"],
+    visibility = ["//visibility:public"],
+)
+
+objc_library(
+    name = "RenderSystem_GLSupport_osx_objc",
+    hdrs = glob([
+        "include/EGL/*.h",
+        "include/GLSL/*.h",
+        "include/*.h",
+        "include/OSX/*.h",
+    ]) + [":OgreGLSupportPrerequisites_h"],
+    copts = [
+        "-fno-objc-arc",
+        "-Wno-cast-qual",
+        "-Wno-deprecated-declarations",
+    ],
+    includes = [
+        "include",
+        "include/EGL",
+        "include/GLSL",
+        "include/OSX",
+    ],
+    non_arc_srcs = glob(["src/OSX/*.mm"]),
+    sdk_frameworks = [
+        "AppKit",
+        "Cocoa",
+        "CoreGraphics",
+        "Foundation",
+        "OpenGL",
+        "QuartzCore",
+    ],
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:osx"],
+    visibility = ["//RenderSystems:__subpackages__"],
+    deps = [
+        "//OgreMain:OgreMain_library",
+        "@egl-registry//:EGL_headers",
+        "@opengl-registry//:OpenGL_headers",
+    ],
+)
+
+cc_library(
+    name = "RenderSystem_GLSupport",
+    srcs = glob([
+        "src/GLSL/*.cpp",
+        "src/*.cpp",
+    ]) + select({
+        "@platforms//os:windows": glob([
+            "src/EGL/*.cpp",
+            "src/win32/*.cpp",
+        ]),
+        "@platforms//os:linux": glob([
+            "src/EGL/*.cpp",
+            "src/GLX/*.cpp",
+        ]),
+        "//conditions:default": [],
+    }),
+    hdrs = glob([
+        "include/EGL/*.h",
+        "include/GLSL/*.h",
+        "include/*.h",
+    ]) + [
+        ":OgreGLSupportPrerequisites_h",
+    ] + select({
+        "@platforms//os:windows": glob(["include/win32/*.h"]),
+        "@platforms//os:osx": glob(["include/OSX/*.h"]),
+        "@platforms//os:linux": glob(["include/GLX/*.h"]),
+        "//conditions:default": [],
+    }),
+    copts = select({
+        "@platforms//os:osx": [
+            "-Wno-cast-qual",
+            "-Wno-deprecated-declarations",
+        ],
+        "//conditions:default": [],
+    }),
+    implementation_deps = [
+        "@egl-registry//:EGL_headers",
+        "@opengl-registry//:OpenGL_headers",
+    ],
+    includes = [
+        "include",
+        "include/EGL",
+        "include/GLSL",
+    ] + select({
+        "@platforms//os:windows": ["include/win32"],
+        "@platforms//os:osx": ["include/OSX"],
+        "@platforms//os:linux": ["include/GLX"],
+        "//conditions:default": [],
+    }),
+    linkopts = select({
+        "@platforms//os:osx": [
+            "-framework",
+            "AppKit",
+            "-framework",
+            "Cocoa",
+            "-framework",
+            "CoreGraphics",
+            "-framework",
+            "Foundation",
+            "-framework",
+            "OpenGL",
+            "-framework",
+            "QuartzCore",
+        ],
+        "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//OgreMain:OgreMain_library",
+    ] + select({
+        "@platforms//os:osx": [":RenderSystem_GLSupport_osx_objc"],
+        "@platforms//os:linux": [
+            "@libglvnd//:glx_headers",
+            "@libx11",
+            "@libxcb",
+            "@libxrandr",
+        ],
+        "//conditions:default": [],
+    }),
+)
