@@ -1,0 +1,201 @@
+# Copyright 2026 Open Source Robotics Foundation, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+package(
+    default_package_metadata = [":package_metadata"],
+    default_visibility = ["//visibility:private"],
+)
+
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:Apache-2.0",
+    text = "LICENSE",
+    visibility = ["//visibility:public"],
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = purl.bazel("draco", "1.5.7"),
+    visibility = ["//visibility:public"],
+)
+
+exports_files(
+    ["LICENSE"],
+    visibility = ["//visibility:public"],
+)
+
+_DRACO_FEATURES = {
+    "point_cloud_compression": "DRACO_POINT_CLOUD_COMPRESSION_SUPPORTED",
+    "mesh_compression": "DRACO_MESH_COMPRESSION_SUPPORTED",
+    "normal_encoding": "DRACO_NORMAL_ENCODING_SUPPORTED",
+    "standard_edgebreaker": "DRACO_STANDARD_EDGEBREAKER_SUPPORTED",
+    "predictive_edgebreaker": "DRACO_PREDICTIVE_EDGEBREAKER_SUPPORTED",
+    "backwards_compatibility": "DRACO_BACKWARDS_COMPATIBILITY_SUPPORTED",
+    "attribute_indices_deduplication": "DRACO_ATTRIBUTE_INDICES_DEDUPLICATION_SUPPORTED",
+    "attribute_values_deduplication": "DRACO_ATTRIBUTE_VALUES_DEDUPLICATION_SUPPORTED",
+}
+
+# One public flag per optional Draco feature, all on as in upstream's default
+# CMake configuration, e.g. --@draco//:mesh_compression=false.
+[
+    bool_flag(
+        name = flag_name,
+        build_setting_default = True,
+        visibility = ["//visibility:public"],
+    )
+    for flag_name in _DRACO_FEATURES
+]
+
+# Internal. config_setting ignores default_visibility unless
+# --incompatible_config_setting_private_default_visibility is set, so these are
+# marked private explicitly.
+[
+    config_setting(
+        name = flag_name + "_enabled",
+        flag_values = {":" + flag_name: "true"},
+        visibility = ["//visibility:private"],
+    )
+    for flag_name in _DRACO_FEATURES
+]
+
+_DRACO_FEATURES_CONTENT = [
+    "// GENERATED FILE -- DO NOT EDIT",
+    "",
+    "#ifndef DRACO_FEATURES_H_",
+    "#define DRACO_FEATURES_H_",
+    "",
+]
+
+# Concatenate per-flag #define lines into draco_features.h.
+write_file(
+    name = "draco_features_h",
+    out = "src/draco/draco_features.h",
+    content = _DRACO_FEATURES_CONTENT + select({
+        ":point_cloud_compression_enabled": ["#define DRACO_POINT_CLOUD_COMPRESSION_SUPPORTED"],
+        "//conditions:default": [],
+    }) + select({
+        ":mesh_compression_enabled": ["#define DRACO_MESH_COMPRESSION_SUPPORTED"],
+        "//conditions:default": [],
+    }) + select({
+        ":normal_encoding_enabled": ["#define DRACO_NORMAL_ENCODING_SUPPORTED"],
+        "//conditions:default": [],
+    }) + select({
+        ":standard_edgebreaker_enabled": ["#define DRACO_STANDARD_EDGEBREAKER_SUPPORTED"],
+        "//conditions:default": [],
+    }) + select({
+        ":predictive_edgebreaker_enabled": ["#define DRACO_PREDICTIVE_EDGEBREAKER_SUPPORTED"],
+        "//conditions:default": [],
+    }) + select({
+        ":backwards_compatibility_enabled": ["#define DRACO_BACKWARDS_COMPATIBILITY_SUPPORTED"],
+        "//conditions:default": [],
+    }) + select({
+        ":attribute_indices_deduplication_enabled": ["#define DRACO_ATTRIBUTE_INDICES_DEDUPLICATION_SUPPORTED"],
+        "//conditions:default": [],
+    }) + select({
+        ":attribute_values_deduplication_enabled": ["#define DRACO_ATTRIBUTE_VALUES_DEDUPLICATION_SUPPORTED"],
+        "//conditions:default": [],
+    }) + [
+        "",
+        "#endif  // DRACO_FEATURES_H_",
+        "",
+    ],
+)
+
+# The sources are the ones upstream's CMakeLists.txt compiles into libdraco in
+# its default configuration. When updating to a new Draco release, compare the
+# glob against the draco_*_sources lists there. The excludes are:
+#   - tests and their helpers (*_test.cc, draco_test_*), which need googletest;
+#   - everything CMake only adds with DRACO_TRANSCODER_SUPPORTED, which is off by
+#     default and needs extra third-party code: glTF, scene, texture and
+#     material support, plus animation.cc, skin.cc, mesh_splitter.cc and
+#     mesh_utils.cc;
+#   - the JavaScript, Maya and Unity bindings, which are separate optional
+#     targets upstream;
+#   - tools/, whose encoder and decoder are built as binaries below;
+#   - status.cc and integer_points_kd_tree_*.cc, which no CMake list names.
+cc_library(
+    name = "draco",
+    srcs = glob(
+        ["src/draco/**/*.cc"],
+        exclude = [
+            "src/draco/**/*_test.cc",
+            "src/draco/animation/animation.cc",
+            "src/draco/animation/skin.cc",
+            "src/draco/compression/point_cloud/algorithms/integer_points_kd_tree_*.cc",
+            "src/draco/core/draco_test_utils.cc",
+            "src/draco/core/status.cc",
+            "src/draco/io/gltf_*.cc",
+            "src/draco/io/scene_io.cc",
+            "src/draco/io/texture_io.cc",
+            "src/draco/io/tiny_gltf_utils.cc",
+            "src/draco/javascript/**",
+            "src/draco/material/**",
+            "src/draco/maya/**",
+            "src/draco/mesh/mesh_splitter.cc",
+            "src/draco/mesh/mesh_utils.cc",
+            "src/draco/scene/**",
+            "src/draco/texture/**",
+            "src/draco/tools/**",
+            "src/draco/unity/**",
+        ],
+    ),
+    hdrs = glob(
+        ["src/draco/**/*.h"],
+        exclude = [
+            "src/draco/core/draco_test_base.h",
+            "src/draco/core/draco_test_utils.h",
+            "src/draco/javascript/**",
+            "src/draco/maya/**",
+            "src/draco/tools/**",
+            "src/draco/unity/**",
+        ],
+    ) + [":draco_features_h"],
+    # Force-include <algorithm>. Several sources, e.g. io/ply_reader.cc and
+    # compression/bit_coders/symbol_bit_decoder.cc, call std::all_of, std::max,
+    # std::reverse and similar without including it. They only compile when
+    # another standard header happens to pull it in, which not every standard
+    # library does.
+    copts = select({
+        "@rules_cc//cc/compiler:msvc-cl": ["/FIalgorithm"],
+        "//conditions:default": [
+            "-include",
+            "algorithm",
+        ],
+    }),
+    includes = ["src"],
+    visibility = ["//visibility:public"],
+)
+
+cc_binary(
+    name = "draco_encoder",
+    srcs = ["src/draco/tools/draco_encoder.cc"],
+    visibility = ["//visibility:public"],
+    deps = [":draco"],
+)
+
+cc_binary(
+    name = "draco_decoder",
+    srcs = ["src/draco/tools/draco_decoder.cc"],
+    visibility = ["//visibility:public"],
+    deps = [":draco"],
+)
