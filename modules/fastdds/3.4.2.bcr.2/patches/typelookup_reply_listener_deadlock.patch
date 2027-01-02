@@ -1,0 +1,69 @@
+Backport of the TypeLookupReplyListener deadlock fix from upstream
+eProsima/Fast-DDS commit 3b4966787c (merged in v3.6.3): pop the reply from
+replies_queue_ and release replies_processor_cv_mutex_ before processing.
+
+--- a/src/cpp/fastdds/builtin/type_lookup_service/TypeLookupReplyListener.cpp
++++ b/src/cpp/fastdds/builtin/type_lookup_service/TypeLookupReplyListener.cpp
+@@ -86,20 +86,32 @@
+ 
+ void TypeLookupReplyListener::process_reply()
+ {
+-    std::unique_lock<std::mutex> guard(replies_processor_cv_mutex_);
+-
+-    while (processing_)
++    while (true)
+     {
+-        // Wait until either processing is done or there are replies in the queue
+-        replies_processor_cv_.wait(guard,
+-                [&]()
+-                {
+-                    return !processing_ || !replies_queue_.empty();
+-                });
+-
+-        if (!replies_queue_.empty())
++        ReplyWithServerGUID reply_with_server;
+         {
+-            TypeLookup_Reply& reply = replies_queue_.front().reply;
++            std::unique_lock<std::mutex> guard(replies_processor_cv_mutex_);
++
++            // Wait until either processing is done or there are replies in the queue
++            replies_processor_cv_.wait(guard,
++                    [&]()
++                    {
++                        return !processing_ || !replies_queue_.empty();
++                    });
++
++            if (!processing_)
++            {
++                return;
++            }
++
++            // Take the reply out of the queue, as it is processed with the mutex released
++            reply_with_server = std::move(replies_queue_.front());
++            replies_queue_.pop();
++        }
++
++        // Processing sends new requests, which takes the writer mutex, which is also taken in a reply
++        TypeLookup_Reply& reply = reply_with_server.reply;
++        {
+ 
+             // Check if the received reply SampleIdentity corresponds to an outstanding request
+             auto& request_id {reply.header().relatedRequestId()};
+@@ -129,7 +141,7 @@
+                         if (RETCODE_OK == reply.return_value().getTypeDependencies()._d())
+                         {
+                             check_get_type_dependencies_reply(
+-                                request_id, type_id, replies_queue_.front().type_server,
++                                request_id, type_id, reply_with_server.type_server,
+                                 reply.return_value().getTypeDependencies().result());
+                         }
+                         else
+@@ -146,8 +158,6 @@
+                         break;
+                 }
+             }
+-            // Remove the requests from the queue
+-            replies_queue_.pop();
+         }
+     }
+ }
