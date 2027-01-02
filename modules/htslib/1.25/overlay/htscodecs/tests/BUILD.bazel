@@ -1,0 +1,152 @@
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+package(default_package_metadata = ["//htscodecs/htscodecs:htscodecs_metadata"])
+
+# The check target's htscodecs programs, linked as the Makefile links them, against htscodecs'
+# objects alone. Only varint runs alone; the others run from upstream's *.test shell scripts, below.
+
+cc_test(
+    name = "varint",
+    size = "small",
+    srcs = ["varint_test.c"],
+    deps = [
+        ":include_htscodecs",
+        "//:config",
+        "//htscodecs/htscodecs",
+        "//htscodecs/htscodecs:internal_hdrs",
+    ],
+)
+
+cc_binary(
+    name = "arith_dynamic",
+    testonly = True,
+    srcs = ["arith_dynamic_test.c"],
+    deps = [
+        ":include_htscodecs",
+        "//:config",
+        "//htscodecs/htscodecs",
+        "//htscodecs/htscodecs:internal_hdrs",
+    ],
+)
+
+cc_binary(
+    name = "fqzcomp_qual",
+    testonly = True,
+    srcs = ["fqzcomp_qual_test.c"],
+    deps = [
+        ":include_htscodecs",
+        "//:config",
+        "//htscodecs/htscodecs",
+        "//htscodecs/htscodecs:internal_hdrs",
+    ],
+)
+
+cc_binary(
+    name = "rans4x16pr",
+    testonly = True,
+    srcs = ["rANS_static4x16pr_test.c"],
+    deps = [
+        ":include_htscodecs",
+        "//:config",
+        "//htscodecs/htscodecs",
+        "//htscodecs/htscodecs:internal_hdrs",
+    ],
+)
+
+cc_binary(
+    name = "rans4x8",
+    testonly = True,
+    srcs = ["rANS_static_test.c"],
+    deps = [
+        ":include_htscodecs",
+        "//:config",
+        "//htscodecs/htscodecs",
+        "//htscodecs/htscodecs:internal_hdrs",
+    ],
+)
+
+cc_binary(
+    name = "tokenise_name3",
+    testonly = True,
+    srcs = ["tokenise_name3_test.c"],
+    deps = [
+        ":include_htscodecs",
+        "//:config",
+        "//htscodecs/htscodecs",
+        "//htscodecs/htscodecs:internal_hdrs",
+    ],
+)
+
+# The Makefile's -Ihtscodecs for these sources, which include "htscodecs/NAME.h".
+cc_library(
+    name = "include_htscodecs",
+    includes = [".."],
+    visibility = ["//visibility:private"],
+)
+
+# The check target's five htscodecs scripts (htscodecs_bundled.mk's HTSCODECS_TEST_TARGETS), each as
+# its Makefile rule runs it (Makefile:870-883): from htscodecs/tests, with srcdir set to "." and the
+# program beside the script. //test:upstream_driver.sh copies this folder into TEST_TMPDIR and links
+# the program there, with //test:test_tools as the PATH. Each test takes the name of the Makefile's
+# rule, since a rule can't take the name of the script it runs.
+
+filegroup(
+    name = "upstream_test_tree",
+    testonly = True,
+    srcs = glob(
+        ["**"],
+        exclude = ["BUILD.bazel"],
+    ),
+    visibility = ["//visibility:private"],
+)
+
+[
+    sh_test(
+        name = "test_htscodecs_" + name,
+        size = "small",
+        srcs = ["//test:upstream_driver"],
+        args = [
+            "--tools",
+            "$(rlocationpaths //test:test_tools)",
+            "--tree",
+            "$(rlocationpath %s.test)" % script,
+            "$(rlocationpath :%s)" % program,
+            "htscodecs/tests/" + program,
+            "--",
+            "htscodecs/tests",
+            "./%s.test" % script,
+        ],
+        data = [
+            script + ".test",
+            ":" + program,
+            ":upstream_test_tree",
+            "//test:test_tools",
+        ],
+        env = {"srcdir": "."},
+        target_compatible_with = select({
+            ":bz2_off": ["@platforms//:incompatible"],
+            "//conditions:default": [],
+        }) if needs_bz2 else [],
+    )
+    for name, script, program, needs_bz2 in [
+        ("rans4x8", "rans4x8", "rans4x8", False),
+        ("rans4x16", "rans4x16", "rans4x16pr", False),
+        # Both fail without bzip2: upstream's own bzip2-off build (configured --disable-bz2) fails
+        # these tests too.
+        ("arith", "arith", "arith_dynamic", True),
+        ("tok3", "tok3", "tokenise_name3", True),
+        # fqzcomp.test tests "$comp.$o" for each "-s $s", and nothing sets $o, so it skips every
+        # case and runs no program; under make check too. Ported as it is: htscodecs fixed the
+        # script (commit faddc11) after the copy htslib 1.25 bundles.
+        ("fqzcomp", "fqzcomp", "fqzcomp_qual", False),
+    ]
+]
+
+config_setting(
+    name = "bz2_off",
+    flag_values = {"//:bz2": "false"},
+    visibility = ["//visibility:private"],
+)

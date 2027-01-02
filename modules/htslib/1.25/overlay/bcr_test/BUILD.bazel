@@ -1,0 +1,95 @@
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load(":flags.bzl", "htslib_with_flags")
+
+cc_test(
+    name = "header_spellings_test",
+    size = "small",
+    srcs = ["header_spellings_test.c"],
+    deps = ["@htslib"],
+)
+
+cc_test(
+    name = "bgzf_round_trip_test",
+    size = "small",
+    srcs = ["bgzf_round_trip_test.c"],
+    deps = ["@htslib"],
+)
+
+cc_test(
+    name = "sam_bam_round_trip_test",
+    size = "small",
+    srcs = ["sam_bam_round_trip_test.c"],
+    deps = ["@htslib"],
+)
+
+cc_test(
+    name = "tabix_query_test",
+    size = "small",
+    srcs = ["tabix_query_test.c"],
+    deps = ["@htslib"],
+)
+
+# Each flag setting a consumer can choose, by its four --@htslib//:<flag> values: all on (the
+# default), all off, and each library alone, so curl and its TLS library build in two settings only.
+_FLAG_SETTINGS = {
+    "all_on": {
+        "bz2": True,
+        "lzma": True,
+        "libdeflate": True,
+        "libcurl": True,
+    },
+    "all_off": {
+        "bz2": False,
+        "lzma": False,
+        "libdeflate": False,
+        "libcurl": False,
+    },
+    "only_bz2": {
+        "bz2": True,
+        "lzma": False,
+        "libdeflate": False,
+        "libcurl": False,
+    },
+    "only_lzma": {
+        "bz2": False,
+        "lzma": True,
+        "libdeflate": False,
+        "libcurl": False,
+    },
+    "only_libdeflate": {
+        "bz2": False,
+        "lzma": False,
+        "libdeflate": True,
+        "libcurl": False,
+    },
+    "only_libcurl": {
+        "bz2": False,
+        "lzma": False,
+        "libdeflate": False,
+        "libcurl": True,
+    },
+}
+
+[htslib_with_flags(
+    name = "htslib_" + name,
+    bz2 = flags["bz2"],
+    lib = "@htslib",
+    libcurl = flags["libcurl"],
+    libdeflate = flags["libdeflate"],
+    lzma = flags["lzma"],
+) for name, flags in _FLAG_SETTINGS.items()]
+
+# Each test links one setting only: two copies of htslib in one binary collide.
+[cc_test(
+    name = "flag_surface_test_" + name,
+    size = "small",
+    srcs = ["flag_surface_test.c"],
+    local_defines = [
+        "EXPECT_%s=%d" % (
+            flag.upper(),
+            int(value),
+        )
+        for flag, value in flags.items()
+    ],
+    deps = [":htslib_" + name],
+) for name, flags in _FLAG_SETTINGS.items()]
