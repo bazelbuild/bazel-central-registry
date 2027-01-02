@@ -8,7 +8,6 @@ load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc_autoconf//autoconf:autoconf.bzl", "autoconf")
 load("@rules_cc_autoconf//autoconf:autoconf_hdr.bzl", "autoconf_hdr")
-load("@rules_cc_autoconf//autoconf:autoconf_linkopts.bzl", "autoconf_linkopts")
 load("@rules_cc_autoconf//autoconf:autoconf_package_info.bzl", "autoconf_package_info")
 load("@rules_cc_autoconf//autoconf:autoconf_srcs.bzl", "autoconf_srcs")
 load("@rules_cc_autoconf//autoconf:checks.bzl", "checks", "macros", "utils")
@@ -246,7 +245,7 @@ _LIBS = ["@zlib"] + select({
     ":libcurl_openssl": ["@openssl//:crypto"],
     "//conditions:default": [],
 }) + select({
-    # Windows has no <regex.h>; configure's regcomp probe finds TRE's POSIX API here instead.
+    # Windows has no <regex.h>; TRE supplies the POSIX regex API that sam.c and hts_expr.c call.
     "@platforms//os:windows": ["@tre//:posix"],
     "//conditions:default": [],
 })
@@ -576,19 +575,6 @@ autoconf(
             "HAVE_CLOCK_GETTIME_CPUTIME",
             requires = ["hts_cv_clock_gettime_cputime"],
         ),
-        checks.AC_SEARCH_LIBS(
-            "log",
-            ["m"],
-            subst = "LOG_LIBS",
-        ),
-        checks.AC_SEARCH_LIBS(
-            "recv",
-            [
-                "socket",
-                "ws2_32",
-            ],
-            subst = "RECV_LIBS",
-        ),
     ] + select({
         ":bz2_on": [
             checks.AC_CHECK_HEADER("bzlib.h"),
@@ -687,13 +673,7 @@ autoconf(
             ),
         ],
         "//conditions:default": [],
-    }) + [
-        checks.AC_SEARCH_LIBS(
-            "regcomp",
-            ["regex"],
-            subst = "REGCOMP_LIBS",
-        ),
-    ],
+    }),
     # Every target that compiles or runs htslib's code depends on these checks, so refusing MSVC and
     # clang-cl here fails a build that names htslib at analysis, before anything compiles. For
     # Windows, upstream recommends MinGW-w64 and has verified no other environment (INSTALL), and its
@@ -761,17 +741,6 @@ cc_library(
     ],
 )
 
-# configure adds what its searches find to LIBS.
-autoconf_linkopts(
-    name = "linkopts",
-    vars = [
-        "LOG_LIBS",
-        "RECV_LIBS",
-        "REGCOMP_LIBS",
-    ],
-    deps = [":configure"],
-)
-
 # hfile.c registers each backend under the macro beside it; where config.h leaves that macro
 # undefined, the copy here compiles to nothing. The macros exist only where their checks run, on
 # the libcurl arm.
@@ -788,6 +757,7 @@ autoconf_srcs(
     deps = [":configure"],
 )
 
+# Requires C99 or later.
 cc_library(
     name = "htslib",
     srcs = [
@@ -847,7 +817,6 @@ cc_library(
         # liblzma publishes a config.h of its own.
         ":config",
         ":internal_hdrs",
-        ":linkopts",
         "//cram:internal_hdrs",
         "//htscodecs/htscodecs",
         "//htscodecs/htscodecs:internal_hdrs",
@@ -856,7 +825,14 @@ cc_library(
     # With strip_include_prefix, serves the headers as <htslib/NAME.h> and "htslib/NAME.h" from an
     # include root that holds them alone.
     include_prefix = "htslib",
-    linkopts = ["-lpthread"],
+    # Stands in for configure's searches for log, recv and regcomp (configure.ac:420, 444, 946);
+    # regcomp is in libc, and in TRE on Windows. HAZARD: here, not in a dependency that links no
+    # library: cc_shared_library drops that dependency's flags.
+    linkopts = ["-lpthread"] + select({
+        "@platforms//os:macos": [],
+        "@platforms//os:windows": ["-lws2_32"],
+        "//conditions:default": ["-lm"],
+    }),
     # It and htscodecs' libraries call one another's hidden symbols, so all are linkstatic: Bazel
     # then never links one as a shared object of its own, where those calls go unresolved.
     linkstatic = True,
