@@ -1,11 +1,14 @@
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # Smoke tests of the four programs: commands from upstream's suites, cited on each, run on
 # upstream's test data and compared with the output upstream expects, as the harness that runs each
 # compares it (staging_launcher.c's --expect, --cmp and --sed-cmp). The check target runs test.pl at
-# Makefile:725 and 727.
+# Makefile:725 and 727. The suites themselves run whole further down, on Linux and macOS; these
+# also run in a build for Windows.
 
 # test.pl:38, test_bgzip's round trip (test.pl:467-486): compress ce.fa with an index,
 # decompress, and cmp with ce.fa.
@@ -483,8 +486,8 @@ cc_library(
     visibility = ["//visibility:private"],
 )
 
-# Upstream's check target runs the programs below from perl and shell drivers, which would need
-# host tools, so here they only have to compile and link.
+# Upstream's check target runs the programs below from test.pl and its shell suites, which run
+# further down.
 
 cc_binary(
     name = "test_view",
@@ -627,10 +630,8 @@ cc_binary(
     ],
 )
 
-# The check target runs it directly, but it starts python3 test/mock_http_server.py, a host tool,
-# so here it only has to compile and link.
 cc_binary(
-    name = "test_hfile_libcurl",
+    name = "test_hfile_libcurl_program",
     testonly = True,
     srcs = ["test_hfile_libcurl.c"],
     # It tests the libcurl backend, which the library has only with //:libcurl true.
@@ -646,7 +647,412 @@ cc_binary(
 )
 
 config_setting(
+    name = "bz2_off",
+    flag_values = {"//:bz2": "false"},
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
     name = "libcurl_off",
     flag_values = {"//:libcurl": "false"},
     visibility = ["//visibility:private"],
+)
+
+# Upstream's script-driven tests, each as its Makefile's check target runs it, from the directory it
+# runs in. upstream_driver.sh copies the test tree into TEST_TMPDIR and links the module's programs
+# where the scripts look for them: bgzip, tabix, htsfile and annot-tsv at the source root, the test
+# programs above under test/.
+
+filegroup(
+    name = "upstream_test_tree",
+    testonly = True,
+    srcs = glob(
+        ["**"],
+        exclude = [
+            "BUILD.bazel",
+            "staging_launcher.c",
+            "upstream_driver.sh",
+        ],
+    ),
+    visibility = ["//htscodecs/tests:__pkg__"],
+)
+
+# Overlay files lose their mode in the registry, and sh_test requires its script to be executable.
+copy_file(
+    name = "upstream_driver",
+    src = "upstream_driver.sh",
+    out = "upstream_driver_exe.sh",
+    is_executable = True,
+    visibility = ["//htscodecs/tests:__pkg__"],
+)
+
+# What the scripts call besides the programs under test. A test's PATH holds these, test.pl's Perl,
+# and the shell that runs upstream_driver.sh, and nothing from the host.
+filegroup(
+    name = "test_tools",
+    testonly = True,
+    srcs = [
+        "@coreutils//:cat",
+        "@coreutils//:chmod",
+        "@coreutils//:cp",
+        "@coreutils//:cut",
+        "@coreutils//:expr",
+        "@coreutils//:ln",
+        "@coreutils//:ls",
+        "@coreutils//:mkdir",
+        "@coreutils//:mv",
+        "@coreutils//:printf",
+        "@coreutils//:rm",
+        "@coreutils//:seq",
+        "@coreutils//:tail",
+        "@coreutils//:test",
+        "@coreutils//:tr",
+        "@coreutils//:wc",
+        "@diffutils//:cmp",
+        "@diffutils//:diff",
+        "@grep",
+        "@sed",
+    ],
+    visibility = ["//htscodecs/tests:__pkg__"],
+)
+
+# Each test's args: --tools and the tools, --tree and a file of the test tree, then each program
+# and the path it takes under the source root, then any "--into", a folder and the files linked
+# into it, then "--", the directory the Makefile runs the command in, and the command.
+
+# Makefile:714.
+sh_test(
+    name = "faidx_suite",
+    size = "small",
+    srcs = [":upstream_driver"],
+    args = [
+        "--tools",
+        "$(rlocationpaths :test_tools)",
+        "--tree",
+        "$(rlocationpath test.pl)",
+        "$(rlocationpath //:bgzip)",
+        "bgzip",
+        "$(rlocationpath :test_faidx)",
+        "test/test_faidx",
+        "--",
+        "test/faidx",
+        "bash",
+        "./test-faidx.sh",
+        "faidx.tst",
+    ],
+    data = [
+        "test.pl",
+        ":test_faidx",
+        ":test_tools",
+        ":upstream_test_tree",
+        "//:bgzip",
+    ],
+)
+
+# Makefile:715.
+sh_test(
+    name = "sam_filter_suite",
+    size = "small",
+    srcs = [":upstream_driver"],
+    args = [
+        "--tools",
+        "$(rlocationpaths :test_tools)",
+        "--tree",
+        "$(rlocationpath test.pl)",
+        "$(rlocationpath :test_view)",
+        "test/test_view",
+        "--",
+        "test/sam_filter",
+        "bash",
+        "./filter.sh",
+        "filter.tst",
+    ],
+    data = [
+        "test.pl",
+        ":test_tools",
+        ":test_view",
+        ":upstream_test_tree",
+    ],
+)
+
+# Makefile:716.
+sh_test(
+    name = "tabix_suite",
+    size = "small",
+    srcs = [":upstream_driver"],
+    args = [
+        "--tools",
+        "$(rlocationpaths :test_tools)",
+        "--tree",
+        "$(rlocationpath test.pl)",
+        "$(rlocationpath //:bgzip)",
+        "bgzip",
+        "$(rlocationpath //:tabix)",
+        "tabix",
+        "--",
+        "test/tabix",
+        "bash",
+        "./test-tabix.sh",
+        "tabix.tst",
+    ],
+    data = [
+        "test.pl",
+        ":test_tools",
+        ":upstream_test_tree",
+        "//:bgzip",
+        "//:tabix",
+    ],
+)
+
+# Makefile:717.
+sh_test(
+    name = "mpileup_suite",
+    size = "small",
+    srcs = [":upstream_driver"],
+    args = [
+        "--tools",
+        "$(rlocationpaths :test_tools)",
+        "--tree",
+        "$(rlocationpath test.pl)",
+        "$(rlocationpath :pileup)",
+        "test/pileup",
+        "--",
+        "test/mpileup",
+        "bash",
+        "./test-pileup.sh",
+        "mpileup.tst",
+    ],
+    data = [
+        "test.pl",
+        ":pileup",
+        ":test_tools",
+        ":upstream_test_tree",
+    ],
+)
+
+# Makefile:718.
+sh_test(
+    name = "fastq_suite",
+    size = "small",
+    srcs = [":upstream_driver"],
+    args = [
+        "--tools",
+        "$(rlocationpaths :test_tools)",
+        "--tree",
+        "$(rlocationpath test.pl)",
+        "$(rlocationpath :test_view)",
+        "test/test_view",
+        "--",
+        "test/fastq",
+        "bash",
+        "./test-fastq.sh",
+    ],
+    data = [
+        "test.pl",
+        ":test_tools",
+        ":test_view",
+        ":upstream_test_tree",
+    ],
+)
+
+# Makefile:719.
+sh_test(
+    name = "base_mods_suite",
+    size = "small",
+    srcs = [":upstream_driver"],
+    args = [
+        "--tools",
+        "$(rlocationpaths :test_tools)",
+        "--tree",
+        "$(rlocationpath test.pl)",
+        "$(rlocationpath :test_mod)",
+        "test/test_mod",
+        "$(rlocationpath :pileup_mod)",
+        "test/pileup_mod",
+        "--",
+        "test/base_mods",
+        "bash",
+        "./base-mods.sh",
+        "base-mods.tst",
+    ],
+    data = [
+        "test.pl",
+        ":pileup_mod",
+        ":test_mod",
+        ":test_tools",
+        ":upstream_test_tree",
+    ],
+)
+
+# Makefile:720.
+sh_test(
+    name = "tlen_suite",
+    size = "small",
+    srcs = [":upstream_driver"],
+    args = [
+        "--tools",
+        "$(rlocationpaths :test_tools)",
+        "--tree",
+        "$(rlocationpath test.pl)",
+        "$(rlocationpath :test_view)",
+        "test/test_view",
+        "--",
+        "test/tlen",
+        "bash",
+        "./tlen.sh",
+        "tlen.tst",
+    ],
+    data = [
+        "test.pl",
+        ":test_tools",
+        ":test_view",
+        ":upstream_test_tree",
+    ],
+)
+
+# Makefile:727, without plugins, as configure's default builds none. REF_CACHE_TEST_OPTS is empty:
+# this module doesn't build ref_cache/ref-cache, so test.pl's test_ref_cache doesn't run.
+# test.pl's -F matches each sub-test name as a regex, so this runs every sub-test but test_view,
+# which runs below, and test_logging, a lint of the C sources' hts_log_ messages.
+sh_test(
+    name = "test_pl",
+    size = "medium",
+    srcs = [":upstream_driver"],
+    args = [
+        "--tools",
+        "$(rlocationpaths :test_tools)",
+        "$(PERL_RLOCATIONPATH)",
+        "--tree",
+        "$(rlocationpath test.pl)",
+        "$(rlocationpath //:annot-tsv)",
+        "annot-tsv",
+        "$(rlocationpath //:bgzip)",
+        "bgzip",
+        "$(rlocationpath //:htsfile)",
+        "htsfile",
+        "$(rlocationpath //:tabix)",
+        "tabix",
+        "$(rlocationpath :test-bcf-sr)",
+        "test/test-bcf-sr",
+        "$(rlocationpath :test-bcf-translate)",
+        "test/test-bcf-translate",
+        "$(rlocationpath :test-bcf_set_variant_type)",
+        "test/test-bcf_set_variant_type",
+        "$(rlocationpath :test-vcf-api)",
+        "test/test-vcf-api",
+        "$(rlocationpath :test-vcf-sweep)",
+        "test/test-vcf-sweep",
+        "$(rlocationpath :test_index)",
+        "test/test_index",
+        "$(rlocationpath :test_realn)",
+        "test/test_realn",
+        "$(rlocationpath :test_view)",
+        "test/test_view",
+        "--",
+        "test",
+        "./test.pl",
+        "-F",
+        "^(?!(test_view|test_logging)$$)",
+    ],
+    data = [
+        "test.pl",
+        ":test-bcf-sr",
+        ":test-bcf-translate",
+        ":test-bcf_set_variant_type",
+        ":test-vcf-api",
+        ":test-vcf-sweep",
+        ":test_index",
+        ":test_realn",
+        ":test_tools",
+        ":test_view",
+        ":upstream_test_tree",
+        "//:annot-tsv",
+        "//:bgzip",
+        "//:htsfile",
+        "//:tabix",
+        "@rules_perl//perl:current_toolchain",
+    ],
+    # As the Makefile's check target runs test.pl.
+    env = {"REF_PATH": ":"},
+    toolchains = ["@rules_perl//perl:current_toolchain"],
+)
+
+# test.pl's test_view sub-test, which test_pl leaves out.
+sh_test(
+    name = "test_pl_view",
+    size = "medium",
+    srcs = [":upstream_driver"],
+    args = [
+        "--tools",
+        "$(rlocationpaths :test_tools)",
+        "$(PERL_RLOCATIONPATH)",
+        "--tree",
+        "$(rlocationpath test.pl)",
+        "$(rlocationpath //:bgzip)",
+        "bgzip",
+        "$(rlocationpath //:tabix)",
+        "tabix",
+        "$(rlocationpath :test_index)",
+        "test/test_index",
+        "$(rlocationpath :test_view)",
+        "test/test_view",
+        "--",
+        "test",
+        "./test.pl",
+        "-F",
+        "test_view",
+    ],
+    data = [
+        "test.pl",
+        ":test_index",
+        ":test_tools",
+        ":test_view",
+        ":upstream_test_tree",
+        "//:bgzip",
+        "//:tabix",
+        "@rules_perl//perl:current_toolchain",
+    ],
+    # As the Makefile's check target runs test.pl.
+    env = {"REF_PATH": ":"},
+    target_compatible_with = select({
+        ":bz2_off": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    # Without bzip2, 7 of its CRAM 3.1 checks fail: upstream's own bzip2-off build (configured
+    # --disable-bz2) fails these tests too. make check doesn't reach test.pl there: the htscodecs
+    # arith and tok3 scripts fail first, as they do here.
+    toolchains = ["@rules_perl//perl:current_toolchain"],
+)
+
+# Makefile:729-733, from the source root. Each case starts python3 test/mock_http_server.py, so the
+# tools include rules_python's interpreter: without python3 the program skips every case and exits
+# 0.
+sh_test(
+    name = "test_hfile_libcurl",
+    size = "small",
+    srcs = [":upstream_driver"],
+    args = [
+        "--tools",
+        "$(rlocationpaths :test_tools)",
+        "$(PYTHON3_ROOTPATH)",
+        "--tree",
+        "$(rlocationpath test.pl)",
+        "$(rlocationpath :test_hfile_libcurl_program)",
+        "test/test_hfile_libcurl",
+        "--",
+        ".",
+        "test/test_hfile_libcurl",
+    ],
+    data = [
+        "test.pl",
+        ":test_hfile_libcurl_program",
+        ":test_tools",
+        ":upstream_test_tree",
+        "@rules_python//python:current_py_toolchain",
+    ],
+    target_compatible_with = select({
+        ":libcurl_off": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    toolchains = ["@rules_python//python:current_py_toolchain"],
 )
